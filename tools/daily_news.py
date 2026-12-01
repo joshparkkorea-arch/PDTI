@@ -514,9 +514,19 @@ def fetch_oil_settle():
             s1 = float((((j1.get("chart") or {}).get("result") or [{}])[0].get("meta") or {}).get("chartPreviousClose"))
             j2 = _yahoo_get(f"https://query2.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?range=1mo&interval=1d")
             closes = [c for c in (((j2["chart"]["result"][0]["indicators"]["quote"][0]).get("close")) or []) if c]
-            idx = max(i for i, c in enumerate(closes) if abs(c - s1) < 0.006)
+            hit = [i for i, c in enumerate(closes) if abs(c - s1) < 0.006]
+            if hit:
+                idx = max(hit)
+            else:
+                # 야후 chartPreviousClose가 일봉 종가와 정확히 안 맞는 날(2026-12-01 사고) —
+                # 가장 가까운 일봉(0.5% 이내)을 정산가로 본다. 그래도 없으면 실패 처리.
+                idx = min(range(len(closes)), key=lambda i: abs(closes[i] - s1))
+                if abs(closes[idx] - s1) / s1 > 0.005:
+                    raise ValueError(f"기준가 {s1}와 맞는 일봉 없음")
+            if idx < 1:
+                raise ValueError("직전 정산가 없음")
             s0 = closes[idx - 1]
-            out[nm] = (s1, (s1 / s0 - 1) * 100)
+            out[nm] = (closes[idx], (closes[idx] / s0 - 1) * 100)
         except Exception as e:
             sys.stderr.write(f"[oil] {nm} 정산가 확보 실패: {e}\n")
     _OIL_SETTLE.clear(); _OIL_SETTLE.update(out)
@@ -700,9 +710,27 @@ def _pct_disp(rate):
     return ("0.00%", "flat")
 
 
+_FMP_BAD = {}   # {경로: 연속 402/401/403 횟수} — 2026-12-01: FMP 402(결제 필요) 연타로 실행이 길어지고 로그가 묻히는 문제
+
 def _fmp_get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=20) as r:
-        return json.load(r)
+    """JSON GET. FMP 호스트는 같은 경로가 2회 연속 402/401로 막히면 이후 호출을 즉시 건너뛴다(서킷브레이커)."""
+    host_path = None
+    if "financialmodelingprep.com" in url:
+        host_path = urllib.parse.urlparse(url).path
+        if _FMP_BAD.get(host_path, 0) >= 2:
+            raise urllib.error.HTTPError(url.split("?")[0], 402, "FMP 경로 차단됨(연속 402) — 호출 생략", None, None)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=20) as r:
+            data = json.load(r)
+        if host_path:
+            _FMP_BAD.pop(host_path, None)
+        return data
+    except urllib.error.HTTPError as e:
+        if host_path and e.code in (401, 402):
+            _FMP_BAD[host_path] = _FMP_BAD.get(host_path, 0) + 1
+            if _FMP_BAD[host_path] == 2:
+                print(f"::error title=FMP {e.code} 연속 발생::{host_path} — FMP 요금제·결제·한도 확인 필요(FMP_API_KEY). 이후 같은 경로 호출은 생략하고 야후/웹검색 폴백으로 진행")
+        raise
 
 def fmp_quote(ticker, fmp_key):
     """미국 종목 → {pc,c,vol,mcap}. FMP stable /quote 우선, 실패 시 구버전 v3, 그래도 안 되면 None."""
