@@ -60,7 +60,12 @@ jobs:
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
         run: python tools/update_ticker.py || echo "update_ticker 경고(계속 진행)"
 
+      # 사고#45(2026-12-04): 검산 가드(exit 2)가 한 번 걸리면 그날 발행이 통째로 사라졌다.
+      # AI 본문은 실행마다 문장이 달라지므로, 1차 실패 시 같은 단계를 1회 더 돌려 본다.
+      # 2차도 실패하면 잡이 실패로 끝나 알림이 간다(가드 자체는 그대로 유지).
       - name: 데일리 기사 생성
+        id: gen
+        continue-on-error: true
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
@@ -69,6 +74,19 @@ jobs:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
         run: python tools/daily_news.py ${{ steps.mode.outputs.mode }}
+
+      - name: 데일리 기사 생성 (재시도 1회)
+        if: steps.gen.outcome == 'failure'
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
+        run: |
+          echo "::warning title=1차 생성 실패::검산 가드 등으로 1차가 실패해 1회 재시도합니다"
+          python tools/daily_news.py ${{ steps.mode.outputs.mode }}
 
       # ticker.json은 커밋하지 않는다(15분 티커 워크플로가 단독으로 소유 → 충돌 표면 제거).
       # 기사·매니페스트·홈만 커밋한다. push가 거절되면 rebase가 아니라
