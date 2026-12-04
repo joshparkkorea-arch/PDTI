@@ -3001,9 +3001,20 @@ def verify_index_figures(htmlstr, items, asof):
             # 주의: 아래 장중 예외 판정에 쓰는 종가(ap)는 반드시 '이 지수'의 값이어야 한다.
             # (A) 검사 루프의 ap를 그대로 쓰면 마지막 지수(KOSDAQ) 값이 새어 들어온다.
             ap = auth[name][0]
+            # 사고#45(2026-12-04): 장중 허용 범위를 종가 ±5%가 아니라 '전일 종가~종가 구간 ±5%'로 본다.
+            # 개장가 5,619.51(+1.83%)→종가 5,241.55(−5.01%)처럼 하루 중 크게 뒤집힌 날은
+            # 개장가가 종가에서 7%나 벗어나지만 정상 서술이다.
+            _ac = auth[name][1]
+            _prev = (ap / (1 + _ac / 100)) if (_ac is not None and abs(1 + _ac / 100) > 1e-6) else ap
+            _lo, _hi = min(ap, _prev) * (1 - INTRADAY_TOL), max(ap, _prev) * (1 + INTRADAY_TOL)
             for kw in kws:
                 for m in re.finditer(re.escape(kw), lead):
                     seg = lead[m.end(): m.end() + 90]
+                    # 사고#45: 다음 지수 키워드부터는 다른 지수의 서술이므로 이 지수의 인근 수치에서 제외
+                    # (예: "코스피·코스닥은 … 코스피는 5,619.51로 개장" 에서 5,619.51이 코스닥 수치로 오인됨)
+                    _nx = re.search(r"코스피|코스닥|KOSPI|KOSDAQ", seg)
+                    if _nx:
+                        seg = seg[:_nx.start()]
                     for cm in re.finditer(r"(\d{1,3}(?:,\d{3})*\.\d{2})", seg):
                         tail = seg[cm.end(): cm.end() + 1]
                         if tail in ("원", "%", "달", "p", "P"):
@@ -3017,7 +3028,7 @@ def verify_index_figures(htmlstr, items, asof):
                             _abs = m.end() + cm.start()
                             _ctx = lead[max(0, _abs - 40): _abs + len(cm.group(1)) + 20]
                             if (any(_k in _ctx for _k in INTRADAY_MARKERS)
-                                    and abs(cv - ap) / max(ap, 1e-9) <= INTRADAY_TOL):
+                                    and _lo <= cv <= _hi):
                                 issues.append(
                                     f"(경고) {name}: 리드의 '{kw}' 인근 수치 {cm.group(1)} — "
                                     f"장중 고·저가 표현으로 판단해 검산 제외"
