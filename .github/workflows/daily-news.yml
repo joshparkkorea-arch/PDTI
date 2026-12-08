@@ -73,6 +73,7 @@ jobs:
           FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
+          PYTHONUNBUFFERED: "1"   # 로그가 실행 중에도 실시간으로 보이게(2026-12-08)
         run: python tools/daily_news.py ${{ steps.mode.outputs.mode }}
 
       - name: 데일리 기사 생성 (재시도 1회)
@@ -84,6 +85,7 @@ jobs:
           FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
+          PYTHONUNBUFFERED: "1"   # 로그가 실행 중에도 실시간으로 보이게(2026-12-08)
         run: |
           echo "::warning title=1차 생성 실패::검산 가드 등으로 1차가 실패해 1회 재시도합니다"
           python tools/daily_news.py ${{ steps.mode.outputs.mode }}
