@@ -1084,11 +1084,18 @@ def fmp_quotes(tickers, fmp_key):
     if miss:
         print(f"[fmp] 배치 미해결 {len(miss)}종목 단일 호출 보강: {', '.join(miss)}")
     for i, sym in enumerate(miss):
+        # 사고#46(2026-12-08): FMP가 402로 막힌 날 종목마다 20초씩 쉬며 재시도해 런이 4분 이상 늘었다.
+        # 이 경로가 연속 402/401로 차단 상태면 단일 호출·대기를 통째로 생략한다(폴백: Twelve Data·야후).
+        if _FMP_BAD.get("/stable/quote", 0) >= 2:
+            print("[fmp] /stable/quote 연속 402 — 단일 호출 보강·대기 생략")
+            break
         if i:
             time.sleep(2)
         one = f"https://financialmodelingprep.com/stable/quote?symbol={urllib.parse.quote(sym)}&apikey={k}"
         arr = _fmp_try(one)
         if not arr:
+            if _FMP_BAD.get("/stable/quote", 0) >= 2:
+                continue     # 방금 차단됨 → 20초 대기 무의미
             time.sleep(20)  # 분당 한도 리셋 대기 후 재시도
             arr = _fmp_try(one)
         if arr:
