@@ -1,28 +1,28 @@
 {
-  "asof": "2026-12-11 15:00 KST (자동·야후+Twelve Data+KRX금)",
+  "asof": "2026-12-11 15:15 KST (자동·야후+Twelve Data+KRX금)",
   "items": [
     {
       "name": "KOSPI",
-      "value": "5,087.22",
-      "change": "-4.93%",
+      "value": "5,089.16",
+      "change": "-4.89%",
       "dir": "down"
     },
     {
       "name": "KOSDAQ",
-      "value": "711.06",
-      "change": "-1.87%",
+      "value": "711.82",
+      "change": "-1.77%",
       "dir": "down"
     },
     {
       "name": "USD/KRW",
-      "value": "1,329.1",
-      "change": "-1.2",
+      "value": "1,327.0",
+      "change": "-3.2",
       "dir": "down"
     },
     {
       "name": "WTI",
-      "value": "$79.34",
-      "change": "-3.14%",
+      "value": "$79.24",
+      "change": "-3.26%",
       "dir": "down"
     },
     {
@@ -45,14 +45,14 @@
     },
     {
       "name": "KRX 금",
-      "value": "157,100",
-      "change": "-2.48%",
+      "value": "156,630",
+      "change": "-2.77%",
       "dir": "down"
     },
     {
       "name": "국제 금",
-      "value": "$3,654.14",
-      "change": "-1.19%",
+      "value": "$3,649.90",
+      "change": "-1.30%",
       "dir": "down"
     }
   ]
