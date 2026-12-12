@@ -1,5 +1,5 @@
 {
-  "asof": "2026-12-12 11:45 KST (자동·야후+Twelve Data+KRX금)",
+  "asof": "2026-12-12 12:00 KST (자동·야후+Twelve Data+KRX금)",
   "items": [
     {
       "name": "KOSPI",
@@ -40,7 +40,7 @@
     {
       "name": "달러인덱스",
       "value": "105.49",
-      "change": "-0.17%",
+      "change": "-0.01%",
       "dir": "down"
     },
     {
