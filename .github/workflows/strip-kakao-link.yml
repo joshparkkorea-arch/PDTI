@@ -1,0 +1,66 @@
+name: strip-kakao-link
+
+# 일회성 정리 작업: 발행된 뉴스레터·메인 페이지에서 오픈채팅(open.kakao.com) 링크를 지운다.
+# 웹 UI > Actions > strip-kakao-link > Run workflow 로 한 번 실행. 링크 줄만 삭제하고 다른 내용은 건드리지 않는다.
+# 정리 후 링크가 한 군데라도 남아 있으면 커밋하지 않고 실패 처리한다.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-news          # 기사 발행 워크플로와 동시에 돌지 않게 같은 그룹 사용
+  cancel-in-progress: false
+
+jobs:
+  strip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Strip open-chat link
+        run: |
+          python3 - <<'PY'
+          import re, glob, sys
+          RULES = [
+              re.compile(r'[ \t]*<a class="kk" href="https://open\.kakao\.com/[^"]*"[^>]*>[^<]*</a><br>\r?\n'),
+              re.compile(r'[ \t]*<p class="kakao"[^>]*>[^<]*<a href="https://open\.kakao\.com/[^"]*"[^>]*><b>[^<]*</b></a>[^<]*</p>\r?\n?'),
+              re.compile(r'[ \t]*<a class="foot-kakao" href="https://open\.kakao\.com/[^"]*"[^>]*>[^<]*</a>\r?\n'),
+          ]
+          files = sorted(set(glob.glob('newsletters/*.html') + glob.glob('*.html')))
+          changed = removed = 0
+          for f in files:
+              s = open(f, encoding='utf-8', newline='').read()
+              t, n = s, 0
+              for r in RULES:
+                  t, k = r.subn('', t)
+                  n += k
+              if n:
+                  open(f, 'w', encoding='utf-8', newline='').write(t)
+                  changed += 1
+                  removed += n
+          left = [f for f in files if 'open.kakao.com' in open(f, encoding='utf-8', errors='replace').read()]
+          print(f'files scanned={len(files)} changed={changed} removed={removed} still_has_link={len(left)}')
+          if left:
+              print('REMAINING:', left[:10])
+              sys.exit(1)
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name  "invest-story-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "변경 없음"; exit 0; fi
+          git commit -m "chore: 오픈채팅 링크 제거(발행분·메인 페이지) [skip ci]"
+          for i in 1 2 3 4 5; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push 충돌 → 최신 반영 후 재시도($i)"
+            git pull --rebase origin main || { git rebase --abort 2>/dev/null; git fetch origin main; git reset --hard origin/main; echo "재실행 필요"; exit 1; }
+            sleep 5
+          done
+          exit 1
