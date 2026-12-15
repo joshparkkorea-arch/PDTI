@@ -2706,7 +2706,6 @@ TOC_JS = r"""<script>
 """
 
 FOOT = ('<footer class="artfoot">\n'
-        ' <a class="kk" href="https://open.kakao.com/o/giw7dfAb" target="_blank" rel="noopener">투자이야기 오픈채팅 바로가기</a><br>\n'
         ' <a class="back" href="/">\u2190 다른 리포트 보러가기</a>\n'
         ' <div class="dom">investstory.co.kr</div>\n'
         '</footer>\n' + TOC_JS + '</body></html>')
