@@ -2801,6 +2801,18 @@ def lead_sentence_open(items):
     return " ".join(parts)
 
 
+def complete_summary(value, limit=180):
+    """Keep short summaries intact and avoid clipping a sentence or a decimal."""
+    value = str(value or "").strip()
+    if len(value) <= limit:
+        return value
+    ends = list(re.finditer(r'[.!?。！？](?:["”’)]*)?(?=\s|$)', value))
+    usable = [m.end() for m in ends if m.end() <= limit]
+    if usable:
+        return value[:usable[-1]]
+    return value[:ends[0].end()] if ends else value
+
+
 def build_html(mode, date_kst, items, asof, rank_up, rank_dn, flows):
     d = date_kst
     dstr = f'{d.year}년 {d.month}월 {d.day}일({WEEKDAY_KR[d.weekday()]})'
@@ -2852,7 +2864,7 @@ def build_html(mode, date_kst, items, asof, rank_up, rank_dn, flows):
                  '<a href="mailto:joshpark.korea@gmail.com" style="font-weight:600">joshpark.korea@gmail.com</a></p>\n')
     parts.append('</main>\n')
     parts.append(FOOT)
-    summary = (hero_sub[:180])
+    summary = complete_summary(hero_sub)
     return "".join(parts), title, summary
 
 
@@ -2898,7 +2910,7 @@ def render_ai(mode, date_kst, meta):
             '작성 시점 web 검색 및 공개 데이터를 근거로 하며 출처를 표기했으나, 속보성 사안은 이후 정정될 수 있습니다. '
             '전망·시나리오는 작성 시점 판단으로 실제와 다를 수 있습니다. 모든 투자 결정은 투자자 본인의 판단과 책임 '
             '하에 이루어져야 하며, Josh Park Invest는 본 자료를 활용한 투자 결과에 어떠한 책임도 지지 않습니다.')
-    og_desc = esc(str(meta.get("summary") or subtitle or title)[:200])
+    og_desc = esc(complete_summary(meta.get("summary") or subtitle or title))
     og_url = f"https://investstory.co.kr/newsletters/{d.strftime('%Y-%m-%d')}-{mode}.html"
     og_block = ('<meta property="og:type" content="article">\n'
                 '<meta property="og:site_name" content="INVEST STORY">\n'
@@ -2924,7 +2936,7 @@ def render_ai(mode, date_kst, meta):
                  '<a href="mailto:joshpark.korea@gmail.com" style="font-weight:600">joshpark.korea@gmail.com</a></p>\n')
     parts.append('</main>\n')
     parts.append(FOOT)
-    summary = str(meta.get("summary") or subtitle)[:180]
+    summary = complete_summary(meta.get("summary") or subtitle)
     return "".join(parts), title, summary
 
 

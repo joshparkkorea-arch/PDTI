@@ -302,6 +302,16 @@ def main():
     page = page.replace("</body>", SCRIPT + "</body>", 1)
     with open(OUT, "w", encoding="utf-8") as f:
         f.write(page)
+    # data/ is already included in the publish and retry paths.
+    if issues:
+        dest = os.path.join(ROOT, "data", "latest.json")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest + ".tmp", "w", encoding="utf-8") as out:
+            json.dump({"issues": [{k: a.get(k, "") for k in
+                       ("no", "date", "time", "tag", "title", "summary", "file")}
+                       for a in issues[:5]]}, out, ensure_ascii=False, indent=2)
+            out.write("\n")
+        os.replace(dest + ".tmp", dest)
     print(f"[build_site] index.html 생성 완료 · 발간 호 {len(issues)}건")
 
 
