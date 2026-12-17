@@ -1,5 +1,5 @@
 {
-  "asof": "2026-12-18 07:45 KST (자동·야후+Twelve Data+KRX금)",
+  "asof": "2026-12-18 08:00 KST (자동·야후+KRX금)",
   "items": [
     {
       "name": "KOSPI",
@@ -15,15 +15,15 @@
     },
     {
       "name": "USD/KRW",
-      "value": "1,339.8",
-      "change": "-14.8",
+      "value": "1,339.9",
+      "change": "-14.7",
       "dir": "down"
     },
     {
       "name": "WTI",
       "value": "$80.64",
-      "change": "+3.46%",
-      "dir": "up"
+      "change": "-0.33%",
+      "dir": "down"
     },
     {
       "name": "S&P 500",
@@ -39,8 +39,8 @@
     },
     {
       "name": "달러인덱스",
-      "value": "106.05",
-      "change": "-0.53%",
+      "value": "106.06",
+      "change": "-0.52%",
       "dir": "down"
     },
     {
