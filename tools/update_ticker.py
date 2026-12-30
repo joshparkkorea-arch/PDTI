@@ -394,7 +394,7 @@ def main():
             items.append(make_item(name, fmt, price, prev))
             ok += 1
         elif name in prev_by_name:
-            items.append(prev_by_name[name])
+            items.append({**prev_by_name[name], "carried": True})
         else:
             items.append({"name": name, "value": "—", "change": "확인 중", "dir": "flat"})
 

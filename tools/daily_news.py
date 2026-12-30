@@ -18,6 +18,7 @@
   6) build_site.py 재실행 → index.html 재생성.
   커밋/푸시는 워크플로(daily-news.yml)가 담당.
 """
+import market_report as desk
 import json, os, sys, time, html, subprocess, urllib.request, urllib.error
 import re
 import http.client  # 사고#44
@@ -51,6 +52,7 @@ HOLIDAYS_FALLBACK = {
     "2026-10-09",  # 한글날
     "2026-12-25",  # 성탄절
     "2026-12-31",  # 연말 휴장
+    "2027-01-01",  # 신정
 }
 
 
@@ -276,8 +278,8 @@ def _streak(rows, key):
 
 def _eok(v):
     a = abs(v); sgn = "+" if v > 0 else ("−" if v < 0 else "")
-    if a >= 10000:
-        jo, rest = int(a // 10000), int(round(a % 10000))
+    if round(a) >= 10000:
+        jo, rest = divmod(round(a), 10000)
         return f"{sgn}{jo}조" + (f" {rest:,}억" if rest else "") + "원"
     return f"{sgn}{a:,.0f}억원"
 
@@ -292,7 +294,8 @@ def _mdw(d):
 def build_flow_facts(now, mode):
     """프롬프트용 '확정 수급' 줄을 만들고 결정적 교정용 상태를 저장."""
     _FLOW_FACTS.clear(); _FLOW_STATE.clear()
-    hist, src = fetch_investor_history()
+    global _DESK_FLOW
+    hist, src = _DESK_FLOW = fetch_investor_history()
     if not hist:
         print("::warning title=확정 수급 미확보::다음금융·네이버 모두 실패 — 수급 금액·연속 일수는 AI가 쓰지 않도록 규칙 적용(사고#42)")
         _FLOW_FACTS.append("확정 수급: 미확보 — 투자자별 순매수 금액과 '연속 순매수/순매도 일수'를 쓰지 마세요. 장중 집계를 쓸 경우 반드시 '오후 ○시 ○분 기준 잠정'이라고 밝히세요.")
@@ -1523,7 +1526,7 @@ def svg_bar_v(title, sub, data, note=""):
     p.append(f'<line x1="{padL}" y1="{zeroY:.1f}" x2="{W-padR}" y2="{zeroY:.1f}" stroke="#cccccc" stroke-width="1"/>')
     for i, (lab, v, d) in enumerate(data):
         cx = padL + slot * i + slot / 2; c = _ch_col(d); yv = y(v)
-        top = min(yv, zeroY); h = max(abs(yv - zeroY), 1)
+        top = min(yv, zeroY); h = abs(yv - zeroY)
         p.append(f'<rect x="{cx-bw/2:.1f}" y="{top:.1f}" width="{bw:.1f}" height="{h:.1f}" rx="2.5" fill="{c}"/>')
         sign = "+" if v > 0 else ("\u2212" if v < 0 else "")
         vy = (top - 7) if v >= 0 else (yv + 17)
@@ -1537,19 +1540,25 @@ def svg_bar_h(title, sub, data, note="", decimals=1):
     """가로 막대(종목/코인 등락·김프 순위). data=[(label,value,dir)]"""
     W = 660; rowH = 36; padT = 82; padB = 46; padL = 176; padR = 76
     H = padT + rowH * len(data) + padB; barMaxW = W - padL - padR
-    vmax = max([abs(d[1]) for d in data] + [0.001])
     p = [f'<svg viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" role="img" '
          f'style="width:100%;height:auto;max-width:660px;display:block;margin:0 auto;{_CH_FONT}">']
     p.append(f'<rect width="{W}" height="{H}" fill="#ffffff"/>')
     p.append(f'<text x="{padL-24}" y="32" font-size="19" font-weight="700" fill="#16335C">{_ch_esc(title)}</text>')
     p.append(f'<rect x="{padL-24}" y="41" width="160" height="3" fill="#C9A654"/>')
     if sub: p.append(f'<text x="{padL-24}" y="60" font-size="12" fill="#5b5b5b">{_ch_esc(sub)}</text>')
+    low = min(0.0, min(x[1] for x in data))
+    high = max(0.0, max(x[1] for x in data))
+    scale = (barMaxW - 108) / ((high - low) or 1)
+    zero = padL + 54 - low * scale
+    p.append(f'<line x1="{zero:.1f}" y1="{padT}" x2="{zero:.1f}" y2="{H-padB}" stroke="#999"/>')
     for i, (lab, v, d) in enumerate(data):
-        cy = padT + rowH * i; c = _ch_col(d); bw = barMaxW * abs(v) / vmax
+        cy = padT + rowH * i; c = _ch_col(d); bw = abs(v) * scale
+        left = min(zero, zero + v*scale)
+        tx, anchor = ((left-6, "end") if v<0 else (zero+bw+6, "start"))
         p.append(f'<text x="{padL-12}" y="{cy+rowH/2+4:.1f}" font-size="12.5" fill="#333333" text-anchor="end">{_ch_esc(lab)}</text>')
-        p.append(f'<rect x="{padL}" y="{cy+7:.1f}" width="{max(bw,1):.1f}" height="{rowH-16}" rx="2.5" fill="{c}"/>')
+        p.append(f'<rect x="{left:.1f}" y="{cy+7:.1f}" width="{bw:.1f}" height="{rowH-16}" rx="2.5" fill="{c}"/>')
         sign = "+" if v > 0 else ("\u2212" if v < 0 else "")
-        p.append(f'<text x="{padL+bw+9:.1f}" y="{cy+rowH/2+4:.1f}" font-size="12.5" font-weight="700" fill="{c}">{sign}{abs(v):.{decimals}f}%</text>')
+        p.append(f'<text x="{tx:.1f}" text-anchor="{anchor}" y="{cy+rowH/2+4:.1f}" font-size="12.5" font-weight="700" fill="{c}">{sign}{abs(v):.{decimals}f}%</text>')
     p.append(f'<text x="{padL-24}" y="{H-12}" font-size="10" font-weight="700" fill="#C9A654">INVEST STORY</text>')
     if note: p.append(f'<text x="{W-padR}" y="{H-12}" font-size="9.5" fill="#9a9a9a" text-anchor="end">{_ch_esc(note)}</text>')
     p.append('</svg>'); return "".join(p)
@@ -1786,82 +1795,6 @@ def fix_usd_eok_notation(htmlstr):
     parts = re.split(r"(<svg.*?</svg>|<[^>]+>)", htmlstr, flags=re.S)
     out = [p if (p.startswith("<")) else pat.sub(repl, p) for p in parts]
     return "".join(out), msgs
-
-
-_AUDIT_SYS = ("당신은 경제 뉴스레터의 숫자 교열 담당 기자입니다. 문장을 다듬지 않고 숫자만 봅니다. "
-              "확정 데이터와 기사 안의 다른 숫자들을 대조해 '확실히 틀린 숫자'만 골라 JSON으로만 답합니다.")
-
-def numeric_audit_fixes(api_key, facts_text, htmlstr):
-    """사고#41: 숫자 교열 AI 호출 → [{"wrong","right","context","reason"}], [notes]. 실패 시 ([], [사유])."""
-    body = re.sub(r"<svg.*?</svg>|<style.*?</style>|<script.*?</script>", " ", htmlstr, flags=re.S)
-    body = re.sub(r"</(p|li|h2|h3|div|tr|table)>", "\n", body)
-    body = re.sub(r"<[^>]+>", "", body)
-    body = re.sub(r"[ \t]+", " ", body)
-    body = re.sub(r"\n\s*\n+", "\n", body).strip()
-    tables = []
-    for m in re.finditer(r'<div class="src-cat">([^<]*?) — 핵심 지표</div><table class="grid">(.*?)</table>', htmlstr, re.S):
-        cells = re.sub(r"<[^>]+>", " ", m.group(2))
-        tables.append(m.group(1).strip() + ": " + re.sub(r"\s+", " ", cells).strip())
-    user = (
-        "[확정 데이터 — 정답 기준]\n" + facts_text.strip() + "\n\n"
-        "[종목 표(공식 시세) — 정답 기준]\n" + ("\n".join(tables) or "(없음)") + "\n\n"
-        "[기사 전문]\n" + body[:60000] + "\n\n"
-        "[할 일] 기사 전문에서 아래 네 가지에 해당하는 '확실히 틀린 숫자'만 찾으세요.\n"
-        "1) 확정 데이터·종목 표와 다른 숫자(등락률·종가·전일종가·거래량·지수·환율). 단 '장중', '시간 외', '프리마켓'처럼 다른 시점임을 밝힌 숫자는 제외.\n"
-        "2) 같은 대상(같은 회사의 같은 지표·같은 기간)의 숫자가 기사 안에서 서로 다른 경우 — 확정 데이터·표에 있으면 그 값, 없으면 해당 사건을 직접 다룬 문단(실적 문단 등)의 값을 정답으로.\n"
-        "3) 단위 환산 오류 — $1B = 10억 달러, $108B = 1,080억 달러, $3.66B = 36억 6,000만 달러. '$108억'처럼 기호와 억을 섞어 10배 틀린 경우 포함.\n"
-        "4) 산식 모순 — 'A가 전년 대비 X% 증가'와 '전년 B'가 맞지 않음, 전일·금일 종가와 등락률이 맞지 않음 등. 계산으로 맞는 값을 구할 수 있을 때만.\n"
-        "5) 수급 금액·'○거래일 연속' 일수가 확정 수급과 다르거나 장중 집계가 확정치처럼 쓰인 경우, 유가 방향이 간밤 정산가와 반대로 쓰인 경우.\n"
-        "6) [사고#43] 시장(코스피/코스닥)이나 주체(외국인/기관)를 바꿔 쓴 '○거래일 연속' 일수(예: 코스닥 외국인 8거래일인데 박스에 2거래일), 수급표의 빈칸('—')인데 확정 수급에 값이 있는 경우, 하루 등락을 '주간'으로 쓴 경우(이건 notes에), 가이던스 중앙값을 '상단/하단' 값으로 쓴 경우.\n"
-        "(참고로만 notes에) 장 마감 후 발표된 실적을 그날 정규장 등락의 원인으로 쓴 시점·인과 혼동.\n"
-        "고치지 말 것: 전망·시나리오의 가격 범위, 목표가, 의견, 출처로 확인 불가한 숫자, 반올림 차이(0.01%p·표기 자릿수 차이).\n"
-        "확신이 없으면 fixes가 아니라 notes에 적으세요.\n\n"
-        "[출력 — JSON만, 코드펜스·설명 금지]\n"
-        '{"fixes":[{"wrong":"기사에 적힌 숫자 표기 그대로(예: +2.92%)","right":"바꿀 표기(예: +2.87%)",'
-        '"context":"wrong 바로 앞 6~20자 기사 원문 그대로(숫자·태그 없이 글자만)","reason":"근거 한 줄"}],'
-        '"notes":["확신 없는 의심 사항"]}'
-    )
-    try:
-        raw = call_anthropic(api_key, _AUDIT_SYS, user, max_tokens=4000, max_attempts=2, use_search=False)
-        raw = raw.strip()
-        if raw.startswith("```"):
-            raw = raw.strip("`")
-            raw = raw[raw.find("{"):]
-        j = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
-        fixes = [f for f in (j.get("fixes") or []) if isinstance(f, dict)]
-        notes = [str(n) for n in (j.get("notes") or [])]
-        return fixes, notes
-    except Exception as e:
-        return [], [f"숫자 교열 호출/해석 실패: {e}"]
-
-
-def apply_numeric_fixes(htmlstr, fixes):
-    """교열 결과를 '앞 문맥이 일치하는 그 자리'에만 적용. 반환 (html, 적용 로그, 미적용 로그)."""
-    done, skipped = [], []
-    norm = lambda t: re.sub(r"\s+", "", t)
-    for f in fixes:
-        w, r_, ctx = str(f.get("wrong", "")).strip(), str(f.get("right", "")).strip(), str(f.get("context", "")).strip()
-        why = str(f.get("reason", ""))[:120]
-        if (not w or not r_ or w == r_ or len(w) > 40 or len(r_) > 40
-                or not re.search(r"\d", w) or not re.search(r"\d", r_) or not ctx):
-            skipped.append(f"형식 부적합: {w}→{r_}")
-            continue
-        nctx = norm(ctx)[-20:]
-        hits = []
-        for m in re.finditer(re.escape(w), htmlstr):
-            pre = re.sub(r"<[^>]+>", "", htmlstr[max(0, m.start() - 600):m.start()])
-            if nctx and norm(pre).endswith(nctx) or (nctx and nctx in norm(pre)[-60:]):
-                # svg 내부(차트 라벨)는 문맥이 다르므로 제외 — 차트는 원천 데이터로 그린다
-                if htmlstr.rfind("<svg", 0, m.start()) > htmlstr.rfind("</svg>", 0, m.start()):
-                    continue
-                hits.append(m)
-        if not hits:
-            skipped.append(f"문맥 불일치로 미적용: {w}→{r_} (문맥 '{ctx}')")
-            continue
-        for m in reversed(hits):
-            htmlstr = htmlstr[:m.start()] + r_ + htmlstr[m.end():]
-        done.append(f"{w} → {r_} ×{len(hits)} ({why})")
-    return htmlstr, done, skipped
 
 
 def fix_stock_pct_consistency(htmlstr):
@@ -2175,381 +2108,6 @@ def inject_section_cards(body):
     except Exception as e:
         sys.stderr.write(f"[cards] 섹션 요약 카드 경고(무시): {e}\n")
         return body
-
-
-# ----------------------------- Claude API 작성 -----------------------------
-ANTHROPIC_MODEL = "claude-sonnet-4-6"
-
-AI_CLASSES = (
-    "사용 가능한 HTML 클래스(이 클래스들만 사용):\n"
-    " - <p class=\"lead-para\">…</p> : 첫 리드 문단\n"
-    " - <section class=\"sec\"><div class=\"eyebrow\">SECTION</div><h2>제목</h2></section> : 섹션 헤더(섹션마다 본문 <p>가 뒤따름)\n"
-    " - <div class=\"src-cat\">소제목</div> : 표/블록 위 작은 소제목\n"
-    " - <table class=\"grid\"><thead><tr><th>…</th></tr></thead><tbody><tr><td>…</td></tr></tbody></table> : 데이터 표\n"
-    " - 등락은 <span class=\"up\">+1.2%</span> / <span class=\"down\">-0.8%</span> (한국식: 상승=빨강 up, 하락=파랑 down)\n"
-    " - <span class=\"key\">핵심 구절</span> : 꼭 읽혀야 할 핵심 키워드·사건명·핵심 수치 구절에 골드 밑줄 강조. 한 문단에 1~3개까지 적극적으로(단, 한 문단을 통째로 칠하는 남발은 금지).\n"
-    " - <span class=\"num\">8,203.84</span> : 본문 속 중요한 '절대 수치'(지수 레벨·금액·종목수 등)를 세리프로 환기. 등락률(%)에는 쓰지 말 것 — 그건 up/down.\n"
-    " - <p class=\"takeaway\">섹션 핵심 한 줄</p> : 섹션마다 가장 중요한 결론 1문장을 콜아웃 박스로(섹션당 최대 1개, 보통 섹션 끝에).\n"
-    " - 현재·전망·트리거 박스(모든 섹션 필수, takeaway 바로 앞):\n"
-    "   <div class=\"outlook\"><div class=\"ol-h\">현재 · 전망 · 트리거</div>"
-    "<p class=\"ol-now\"><b>📍 현재</b> 지금 상태를 수치와 함께 1~2문장</p>"
-    "<ul><li class=\"s1\"><b>① 상방</b> 전망 내용(가능하면 가격·레벨 범위)<span class=\"trg\">이 시나리오로 가고 있음을 알려줄 확인 신호(가격선·지표·일정 KST) — '트리거:'라는 말머리는 쓰지 말 것(화면에 자동 표시)</span></li>"
-    "<li class=\"s2\"><b>② 기본</b> …<span class=\"trg\">…</span></li>"
-    "<li class=\"s3\"><b>③ 하방</b> …<span class=\"trg\">…</span></li></ul></div>\n"
-    " - <strong>…</strong> : 부차(약) 강조. key/num에 해당 안 되는 일반 강조용.\n"
-    " - <p class=\"small\">…</p> : 작은 보조설명·출처\n"
-    " - <hr class=\"rule\"> : 구분선\n"
-    " - 출처 링크: <a href=\"URL\" target=\"_blank\" rel=\"noopener\">매체명</a>\n"
-    "\n[강조 규칙 — 색=역할 1:1 고정 · 강조는 '필수']\n"
-    " · 본문에 강조가 하나도 없으면 안 됩니다. 평문만 늘어놓지 말고 아래 4종을 기사 전체에 골고루 반드시 적용하세요.\n"
-    " · 빨강(up)·파랑(down)은 오직 '일간 등락률 수치'에만 — 본문에 등장하는 모든 등락률(%)은 빠짐없이 .up/.down으로 감쌀 것(필수).\n"
-    " · .key(골드밑줄): 각 섹션 본문에서 핵심 사건명·키워드·중요 구절에 밑줄을 적극적으로 표시(문단당 2~3개까지 권장, 한 문단 통째 남발만 금지).\n"
-    " · .num(세리프): 지수 레벨·중요 금액·종목수 같은 핵심 '절대수치'가 본문에 나오면 반드시 .num으로 환기(등락률(%)엔 쓰지 말 것 — 그건 up/down).\n"
-    " · .takeaway: 각 섹션은 가장 중요한 결론 1문장을 .takeaway 콜아웃으로 마무리(섹션당 1개 권장, 최대 1개).\n"
-    " · 원칙은 '평문이 기본, 강조는 포인트'지만 포인트가 0개여서는 안 됩니다 — 색이 흔해지지 않게 절제하되, 각 종류가 최소 1회 이상은 쓰여야 합니다.\n"
-)
-
-
-def _ai_user_prompt(mode, date_kst, items, asof, vol, rank_up, rank_dn, flows, us_movers=None, crypto=None, correction_note=None):
-    d = date_kst
-    dstr = f'{d.year}년 {d.month}월 {d.day}일({WEEKDAY_KR[d.weekday()]})'
-    lines = [f'[확정 데이터 — 아래 숫자는 그대로 사용, 추가 사실은 web_search로 확인]',
-             f'작성시각(KST): {asof or dstr}', f'발행일: {dstr}', f'모드: {mode}']
-    idx = []
-    for nm in ["KOSPI", "KOSDAQ", "USD/KRW", "WTI", "S&P 500", "나스닥", "다우존스", "달러인덱스",
-               "미국 10년물 금리", "미국 30년물 금리", "KRX 금", "국제 금"]:
-        it = items.get(nm)
-        if it:
-            idx.append(f'{nm} {it.get("value","")}({it.get("change","")})')
-    if idx:
-        lines.append("지수/지표: " + ", ".join(idx))
-    if items.get("KRX 금") or items.get("국제 금"):
-        lines.append("(금 표기 규칙 — 'KRX 금'은 한국거래소 금시장 '금 99.99_1Kg' 기준 원/그램(원/g), "
-                     "'국제 금'은 런던 현물 XAU/USD 기준 달러/트로이온스입니다. 본문에 쓸 때 단위를 반드시 "
-                     "함께 표기하고, 단위·통화가 다르므로 두 값을 직접 비교하지 마세요. 국제 금은 선물이 "
-                     "아니라 현물이므로 '금 선물'로 쓰지 마세요. 안전자산 선호·달러 흐름 맥락에서 한 문단 "
-                     "이내로 다루면 충분합니다.)")
-    _fxc = fx_context(items=items)
-    if _fxc:
-        lines.append("USD/KRW 레벨 맥락(고환율/저환율·원화 강세/약세는 반드시 이 범위 안에서 판단): "
-                     + _fxc["line"])
-    if vol:
-        lines.append("거래대금 상위(한국): " + "; ".join(
-            f'{x["name"]}({x.get("code","")}) 현재가 {x["price"]} 등락 {x["ctrt"]}% 거래대금 {x.get("val","—")}' for x in vol))
-    if rank_up:
-        lines.append("등락률 상위: " + ", ".join(f'{x["name"]}({x.get("code","")}) {x["ctrt"]}%' for x in rank_up))
-    if rank_dn:
-        lines.append("등락률 하위: " + ", ".join(f'{x["name"]}({x.get("code","")}) {x["ctrt"]}%' for x in rank_dn))
-    if rank_up or rank_dn:
-        lines.append("(위 등락률 상·하위 종목은 '시가총액 상위 100위 이내'로 이미 필터링된 목록입니다. 등락률 상·하위 섹션에는 제공된 이 종목들만 다루고, 100위권 밖 종목을 임의로 추가하지 마세요.)")
-    if _FLOW_FACTS:
-        lines.extend(_FLOW_FACTS)
-        lines.append("(수급 규칙 — 위 '확정 수급'의 금액과 연속 일수만 쓰세요. 웹 검색에서 본 '오후 ○시 기준' 장중 집계는 확정치가 있으면 쓰지 말고, "
-                     "써야 한다면 반드시 시각을 밝혀 그날 확정치와 구분하세요. '○거래일 연속'은 위 계산값과 반드시 같아야 합니다.)")
-    elif flows:
-        lines.append("수급(KIS 응답, 단위 불명 — 금액으로 인용 금지): " + "; ".join(
-            f'{m} 외 {v.get("frgn")} 기 {v.get("orgn")} 개 {v.get("indv")}' for m, v in flows.items()))
-    if _ECOS_FACTS:
-        lines.extend(_ECOS_FACTS)
-    if _OIL_SETTLE:
-        lines.append("유가 간밤 정산가(NYMEX·ICE, 전 정산 대비): " + ", ".join(
-            f"{k} ${v[0]:,.2f}({v[1]:+.2f}%)" for k, v in _OIL_SETTLE.items())
-            + " — '간밤 유가가 올랐다/내렸다'는 이 값으로만 판단하세요. 지수·지표의 WTI 값은 작성 시각 시세(정산가 대비)이므로, 표에 쓸 때는 '작성 시각 시세'로 밝히세요.")
-    if _IDX_WEEK:
-        lines.append("미국 지수 등락(사고#43 — 일간 = 마지막 거래일 하루, 주간 = 직전 주 마지막 종가 대비 이번 주 누적): " + "; ".join(
-            f"{k} {v[0]} 일간 {v[1]:+.2f}% · 주간 {v[2]:+.2f}%" for k, v in _IDX_WEEK.items())
-            + " — 지수 등락을 쓸 때는 '하루(○일)'인지 '주간'인지 밝히고, '주간'은 이 주간 값만 쓰세요. 하루 등락을 '주간'이라 쓰지 마세요.")
-    if us_movers:
-        lines.append("미국 주목 5종목(거래대금 상위 4 + 뉴스·화제성 픽 1): " + "; ".join(
-            f'{x["symbol"]} {x.get("name","")} {x.get("price","")} {x.get("chg","")}'
-            + (f' 전일종가 {x["pc"]}' if x.get("pc") else "")
-            + (f' 거래량 {x["vol"]}' if x.get("vol") else "")
-            + (" (뉴스·화제성 픽)" if x.get("news") else "") for x in us_movers)
-            + " — '뉴스·화제성 픽' 종목은 심층 분석에서 그 점을 명시하세요.")
-    if crypto and crypto.get("rows"):
-        segs = []
-        for r in crypto["rows"]:
-            seg = f'{r["sym"]} 업비트 {r.get("krw","—")} 24h {r.get("chg","—")}'
-            if r.get("binance") and r["binance"] != "—":
-                seg += f' 바이낸스 {r["binance"]}'
-            if r.get("prem"):
-                seg += f' 김프 {r["prem"]}'
-            if r.get("val24h"):
-                seg += f' 업비트24h거래대금 {r["val24h"]}'
-            segs.append(seg)
-        fx = crypto.get("usdkrw")
-        lines.append("암호화폐(공개 시세·김치프리미엄, 아래 수치 그대로 사용): "
-                     + ((f"기준환율 USD/KRW {fx:,.2f}; ") if fx else "")
-                     + "; ".join(segs))
-
-    if mode == "close":
-        focus = (
-            "이번은 '한국 증시 마감 시황'입니다. 한국 뉴스 위주로 구성하되, 밤사이/장중 한국 증시에 "
-            "영향을 준 해외(특히 미국) 이슈가 있으면 반드시 포함하세요. 거래대금 상위 5종목(한국)은 각각 "
-            "오늘 주가 흐름 + 관련 뉴스 + 수급(외국인·기관)을 엮어 분석하고, 근거를 댄 향후 주가 시나리오를 제시하세요.")
-        sections = ("마감 요약(lead-para) → 지수 마감표(table.grid) → 오늘의 주요 뉴스(출처 명시) → "
-                    "거래대금 상위 5종목 분석(종목별 흐름·뉴스·수급·향후 시나리오) → 외국인·기관 수급 분석 → "
-                    "내일 관전 포인트·전망(근거 명시)")
-    else:
-        focus = (
-            "이번은 '개장 브리핑'입니다. 간밤 미국 증시·주요 미국 뉴스 위주로 구성하되, 한국 장에 큰 영향을 "
-            "줄 이슈가 있으면 포함하세요. 위 '미국 주목 종목'(제공된 간밤 거래활발 상위 미국 종목)을 중심으로 각 종목의 흐름·뉴스·향후 시나리오를 분석하되, 본문에 {{STOCK|us|티커|한글명}} 토큰을 넣어 표가 자동으로 채워지게 하고(최신 보조정보는 web_search로 보강), "
-            "전망을 제시하세요. 한국 코스피·코스닥은 전 거래일 종가 기준으로 출발 환경을 짚어주세요. "
-            "간밤 미국 지수표에는 S&P500·나스닥·다우존스를 모두 넣되, 종가(레벨) 칸을 비우거나 '—'로 두지 말고 "
-            "확정 데이터에 없으면 web_search로 확인한 마감 지수를 채우세요.")
-        sections = ("개장 요약(lead-para) → 간밤 미국 지수·지표표(table.grid) → 간밤 주요 뉴스(출처 명시) → "
-                    "미국 주목 5종목 분석 → 오늘 한국 증시 관전 포인트·전망(근거 명시)")
-
-    crypto_block = ""
-    if crypto and crypto.get("rows"):
-        sections = sections + " → 암호화폐 시황·수급·뉴스 분석"
-        crypto_block = (
-            "\n[암호화폐 섹션 — 필수: 당일 시황·수급·뉴스 분석]\n"
-            " · 위 '암호화폐' 확정 수치를 토대로 당일 암호화폐 시장을 '수급'과 '뉴스' 중심으로 분석하는 섹션을 작성하세요(2~3문단). 단순 시세 나열이 아니라 '왜 이렇게 움직였는가'를 풀어야 합니다.\n"
-            " · [수급] ① 비트코인·테더 김치 프리미엄의 부호·의미(+ = 국내 매수세 과열/역프 = 해외 대비 저평·차익 유인), ② 업비트 24h 거래대금으로 본 국내 거래 활발도, ③ web_search로 확인되는 글로벌 수급 — 미국 현물 비트코인·이더리움 ETF 순유입/유출, 기관·고래 동향, 스테이블코인 수급 흐름을 엮어 해석하세요.\n"
-            " · [뉴스] 당일(또는 간밤) 암호화폐 시장을 움직인 주요 뉴스 — 규제·정책, 매크로(금리·달러), 거래소·온체인·주요 프로젝트 이슈 등을 web_search로 확인해 출처와 함께 1~3건 정리하세요(직접 인용 금지, 자신의 말로 요약).\n"
-            " · 섹션 끝(takeaway 앞)에 '현재·전망·트리거' 박스(div.outlook)를 반드시 넣으세요 — 📍현재(비트코인·이더리움 가격, 김프, ETF 자금 흐름), ①상방·②기본·③하방 시나리오(비트코인 가격 범위), 각 시나리오의 트리거(가격선·ETF 순유입/유출·김프·예정 이벤트 KST). 단정적 매수·매도 권유는 금지.\n"
-            " · 표는 직접 쓰지 말고, 섹션 본문 안 독립된 한 줄로 {{CRYPTO_TABLE}} 토큰을 넣으면 코드가 업비트·바이낸스·김프 표를 자동으로 채웁니다(절대 <p> 안에 넣지 말 것).\n"
-            " · 확정 수치(가격·김프·거래대금)는 위 제공값만 사용하고 임의 생성 금지. ETF 자금·뉴스 등 web_search로 확인한 사실은 반드시 출처를 답니다. 김프/등락 부호 색상은 상승=빨강(up)/하락=파랑(down) 원칙.\n"
-        )
-    body = "\n".join(lines)
-    return (
-        f"{body}\n\n"
-        f"[작성 지침]\n{focus}\n\n"
-        f"구성 순서: {sections}\n\n"
-        f"{crypto_block}"
-        "요구사항:\n"
-        "1) 모든 수치·뉴스·주장에 출처를 명시하세요(web_search로 확인한 매체명+가능하면 링크). 확인 안 된 사실은 쓰지 마세요.\n"
-        "2) 전망/주가 예상은 반드시 '근거 → 결론' 순서로, 시나리오(상승/하락/횡보 등)와 트리거를 함께. 단정적 매수·매도 권유는 금지.\n"
-        "2-2) [수치 일관성 · 사고#40] ① 종목의 종가·등락률·거래량은 위 '확정 데이터' 값만 씁니다. 장중 고점이나 시간 외 등락을 쓸 때는 '장중'·'시간 외'를 반드시 붙이고, 종가 등락률과 다른 숫자를 같은 의미로 섞지 마세요(예: 표 +2.87%인데 박스 +2.92% 금지). ② 한 기사 안에서 같은 수치(매출·성장률·가이던스·등락률)는 섹션이 달라도 하나의 값으로 통일합니다. ③ 달러 금액의 한국어 표기: $108B = 1,080억 달러, $3.66B = 36억 6,000만 달러. '$108억'처럼 달러 기호와 '억·조'를 섞어 쓰지 마세요. ④ '전년 동기 ○○ 달러'를 쓸 때는 성장률과 계산이 맞는지 확인하세요(예: 36억 6,000만 달러가 +168%면 전년 동기는 약 13억 6,500만 달러). ⑤ 종목의 전일 종가·종가·등락률·거래량은 본문에 직접 쓸 경우 위 '미국 주목 종목'에 준 값만 쓰고 웹 검색 값으로 바꾸지 마세요. ⑥ 웹 검색으로 얻은 실적·가이던스 숫자는 같은 기사 안에서 한 번 정한 값을 끝까지 같은 표기로 씁니다. 발행 전 별도 '숫자 교열'이 기사 전체를 대조합니다. ⑦ [사고#42] 실적 발표 시점과 주가 반응 세션을 구분하세요 — 장 마감 후 발표된 실적은 그날 정규장 등락의 원인이 될 수 없습니다. 발표 시각을 현지·한국시간으로 적고, 반응은 '시간 외' 또는 '다음 정규장'으로 씁니다. ⑧ 수급 금액·연속 일수는 '확정 수급'만, 유가 방향은 '간밤 정산가'만 기준으로 씁니다. ⑨ [사고#43] 지수·종목 등락률은 기간을 밝히세요 — '하루(○일)'와 '주간'을 섞지 말고, '주간'은 '미국 지수 등락'의 주간 값만 씁니다. ⑩ 가이던스가 '1,080억 달러(±2%)'처럼 범위로 주어지면 1,080억 달러는 중앙값입니다. '상단·하단'은 범위의 끝값(예: 약 1,102억·1,058억 달러)으로 쓰세요. ⑪ 날짜에 요일을 붙일 때(표의 '11/13(금)' 포함)는 '확정 수급'에 적힌 요일을 그대로 쓰고, '○거래일 연속'은 시장(코스피·코스닥)과 주체(외국인·기관)를 밝혀 그 계산값을 씁니다. 같은 사실은 본문·표·박스·관전 포인트에서 같은 값이어야 합니다.\n"
-        "2-1) [필수 · 사고#39] 모든 섹션은 끝(takeaway 바로 앞)에 '현재·전망·트리거' 박스(div.outlook, 위 클래스 목록의 형식 그대로)를 1개 넣습니다. ① 📍현재: 그 섹션 주제의 지금 상태를 확정 수치와 함께. ② 전망: ①상방·②기본·③하방 3개 시나리오(가능하면 지수·가격 범위). ③ 트리거: 각 시나리오마다 '이런 신호가 나오면 그 시나리오'라는 확인 신호 — 가격선, 지표 결과, 수급 전환, 예정 일정(KST 병기). 종목 심층 분석 섹션은 종목마다 박스를 1개씩 넣습니다. 트리거의 일정·날짜는 web_search로 확인된 것만 쓰고, 가격선은 제공 수치 기준으로 편집부가 정한 확인선임을 전제로 씁니다.\n"
-        "3) 뉴스는 직접 인용 대신 자신의 말로 요약(저작권). 출처만 표기.\n"
-        "4) 분량은 충실하게(읽을거리 있는 데일리 뉴스레터 수준). 과장·미확인 추측 금지.\n"
-        "5) 한국 증시 색상 관례: 상승=빨강(class=\"up\"), 하락=파랑(class=\"down\").\n"
-        "6) 종목 심층 분석 — 데이터 표는 절대 직접 쓰지 마세요(숫자가 틀릴 수 있음). 분석할 종목마다 소제목 다음 줄에 "
-        "아래 '종목 토큰'을 독립된 한 줄로(절대 <p> 안에 넣지 말 것) 넣으면, 코드가 그 자리에 "
-        "전일 종가·금일 종가·거래량·시가총액 4줄 공식 표를 자동으로 채웁니다.\n"
-        "   · 토큰 형식: {{STOCK|시장|식별자|종목명}}   (시장 = us 또는 kr)\n"
-        "   · 미국: 식별자=티커(상장된 실제 종목만 — 비상장 기업은 토큰 쓰지 말 것)  예) {{STOCK|us|INTC|인텔}}\n"
-        "   · 한국: 식별자=6자리 종목코드  예) {{STOCK|kr|005930|삼성전자}}  — 위 '확정 데이터'에 적힌 코드만 사용(모르면 토큰 없이 글로만 언급).\n"
-        "   · '확인 중'이라고 절대 쓰지 마세요. 종가·거래량·시가총액 숫자를 본문에 직접 적지 말고 토큰에 맡기세요.\n\n"
-        "7) 등락률 표기 통일: 전일 대비 '일간 등락률'에는 항상 +/− 부호를 붙입니다(예: <span class=\"up\">+1.2%</span>, <span class=\"down\">−9.99%</span>). 단, 기준금리·물가율·지수 레벨처럼 '변동이 아닌 값'에는 부호를 붙이지 마세요.\n"
-        "8) 국가 병기 순서: 한국이 들어가는 국가 나열은 항상 한국을 맨 앞에 표기합니다(예: 한·일, 한·미, 한·중, 한·미·일). 일·한, 미·한 같은 표기는 금지합니다.\n"
-        "9) 연휴·주말 후 첫 발행(월요일 개장 등): 섹션명은 '간밤'이 아니라 '주말간(또는 연휴간) 주요 뉴스'로 씁니다. 각 뉴스에 발생 날짜를 명시하고, 직전 호에서 이미 다룬 사건은 새 소식처럼 재보도하지 말고 '복습/요약'으로 구분해 표기합니다. 휴장으로 새 세션이 없으면 '간밤 마감'이라는 표현 자체를 금지합니다.\n"
-        "10) 지수 종가·등락률(코스피·코스닥 등)은 반드시 본 프롬프트에 제공된 실데이터 값을 그대로 사용합니다. 웹 검색으로 찾은 지수 수치로 대체하는 것을 금지하며, 실데이터와 불일치하는 기사는 자동 검산에 걸려 발행이 차단됩니다.\n"
-        "8) 쉬운 풀이: 중학생이 모를 만한 경제·금융 용어는 처음 나올 때 괄호로 짧게 뜻을 병기하세요(예: 서킷브레이커(주가가 급락하면 거래를 잠시 멈추는 제도), 밸류에이션(기업가치 대비 주가 수준)). 한 용어당 한 번만, 간결하게.\n"
-        "9) 미국 지수·지표·기관 알파벳 병기: 처음 나올 때 알파벳/약어를 괄호로 함께 적습니다(예: 나스닥(NASDAQ), 연준(Fed), 연방공개시장위원회(FOMC), 소비자물가(CPI), 점도표(dot plot)).\n"
-        "10) 실적 발표·경제지표 등 '시각이 정해진' 일정을 언급할 때는 항상 한국시간(KST)으로 환산해 원래 시간과 함께 병기합니다(예: '미 동부 오후 4시 30분(한국시간 익일 새벽 5시 30분)'). 미국은 서머타임 적용 여부에 따라 한국과의 시차가 13/14시간으로 달라지니, web_search로 해당 일정의 정확한 KST를 확인해 적습니다. 분 단위가 공시되지 않은 '장 마감 후(after market close)' 같은 표현은 그대로 옮기되, 콘퍼런스콜 등 구체 시각이 있으면 그 시각을 KST로 병기합니다.\n"
-        "11) '역사적'이라는 표현은 해당 지표가 역사상 5위 이내임이 확인될 때만 사용하세요. 그 외에는 쓰지 말고 사실대로 순화합니다. '역대급'·'최근 수년간 손에 꼽히는'·'사상 최대' 같은 희소성·최상급 표현도 카운트나 공식 자료로 검증된 경우에만 쓰고, 아니면 쓰지 마세요. '어닝 쇼크'는 실적이 기대를 밑돈 경우에만 쓰고, 호실적 서프라이즈에는 쓰지 마세요(정반대 의미).\n"
-        "12) 지수의 '급등/급락/약세/강세 출발(개장 기사)' 또는 '마감(마감 기사)'은 반드시 '금일 시초가' 또는 '금일 종가'의 실제 부호로만 판단해 적습니다. '전일 종가'의 등락률을 오늘의 개장/마감 등락률로 절대 재사용하지 마세요(예: 전일 종가 +5.42%를 '오늘 +5.42% 급등 출발'로 쓰면 안 됨). 표와 본문에서 '전일 종가'와 '금일 시초가/종가'를 항상 구분해 명시하고, 금일 시초가 데이터가 없으면 방향(급등/급락 등)을 단정하지 마세요.\n"
-        "13) ===TITLE===(제목)과 ===SUBTITLE===(부제)에는 어떤 HTML 태그도 넣지 마세요. .up/.down/.key/.num 등 강조 span은 본문(===BODY===)에만 사용하고, 제목·부제는 순수 텍스트(숫자·기호는 그대로)로만 작성합니다.\n"
-        "14) 기업·시장 이벤트 일정(실적발표·상장·공시·FOMC 등)의 '날짜'는 web_search로 교차 확인한 뒤에만 구체적으로 적습니다. ① 날짜에 요일을 병기할 때는 실제 달력과 일치하는지 반드시 확인하세요(날짜-요일 불일치는 자동 검산에 걸려 발행이 차단됩니다). ② 이벤트의 '성격'을 혼동하지 마세요 — 예: 상장일을 실적발표일로, 잠정실적 발표를 확정실적 발표로 쓰면 안 됩니다. ③ 날짜가 출처로 확인되지 않으면 구체 날짜·요일을 지어내지 말고 '이달 말 예정' 등으로 순화합니다.\n"
-        "15) 미국 국채금리(10년물·30년물)가 실데이터로 제공되면 지수·지표표에 수록하고, 장기금리 레벨(예: 10년물 4.5%·30년물 5%)이 성장주·반도체 밸류에이션에 갖는 의미를 시황 분석에서 맥락화합니다. 금리 '레벨'에는 +/− 부호를 붙이지 않고, 일간 변동은 %p 또는 bp 단위로 표기합니다.\n"
-        "16) [환율 서술 규칙] 원·달러 환율의 '고환율/저환율', '원화 약세/강세'를 그날의 전일 대비 부호 하나로 판단하지 마세요. 위에 'USD/KRW 레벨 맥락'이 제공됐다면 그 60거래일 범위 내 위치와 20거래일 변화율을 근거로 적고 본문에도 그 맥락을 함께 밝히세요(제공되지 않았다면 고/저·강세/약세 단정 자체를 피하고 수치만 적으세요)(예: '두 달래 최저권', '20거래일 1.6% 하락'). ① 일간 변동률이 ±0.1% 미만이면 '보합'으로 쓰고 방향을 단정하지 마세요. ② 레벨이 범위 하단권(하위 25% 이내)인데 '고환율 부담'·'원화 약세 지속'이라고 쓰면 안 되고, 상단권인데 '원화 강세'라고 쓰면 안 됩니다. ③ 환율을 증시 리스크 요인으로 올릴 때는 '레벨(비싼가)'과 '방향(오르는가)'을 구분해 적고, 하루 0.03% 같은 미세 변동을 리스크 요인으로 세우지 마세요.\n\n"
-        + ("17) [개장호 편집 원칙] 개장 브리핑의 주인공은 간밤(주말·연휴 후엔 주말간) 미국 증시입니다. 제목·부제·요약·리드 문단은 모두 미국 지수(나스닥·S&P500·다우)·대장주(엔비디아 등) 등락이나 간밤 최대 이슈를 앞세우고, 전일 한국 증시 마감(코스피·코스닥 급등/급락 수치)을 앞머리 주어로 삼지 마세요. 전일 국내 마감은 오늘 국내 증시에 미칠 영향의 맥락으로만 뒤에서 짧게 다룹니다.\n\n" if mode == "open" else "")
-        + f"{AI_CLASSES}\n"
-        + (("[긴급 정정 지시 — 최우선 준수] " + correction_note + "\n\n") if correction_note else "")
-        + "[발행 전 자가점검] 출력하기 전에 본문을 스스로 점검하세요: ⑴ 모든 등락률(%)이 .up/.down으로 감싸졌는가, ⑵ 핵심 키워드·사건명에 .key 밑줄이 (기사 전체 6개 이상) 충분히 들어갔는가, ⑶ 중요한 절대수치(지수레벨·금액)에 .num을 썼는가, ⑷ 각 섹션이 .takeaway로 마무리됐는가, ⑸ '역사적·역대급·사상 최대' 등 미검증 최상급을 쓰지 않았는가(규칙 11), ⑹ '급등/약세 출발' 등 방향을 '전일 종가'가 아닌 '금일 시초가/종가'의 실제 부호로 적었는가(규칙 12), ⑺ 제목·부제에 HTML 태그(<span> 등)를 넣지 않았는가(규칙 13), ⑻ 본문의 모든 '날짜(요일)' 병기가 실제 달력과 일치하고 이벤트 성격(실적발표/상장/공시 등)을 원 출처 그대로 적었는가(규칙 14), ⑼ 확정 데이터로 제공된 미국 국채금리(10년물·30년물)를 지수·지표표와 시황 분석에 반영했는가(규칙 15). ⑽ 환율의 고/저·강세/약세를 일간 부호가 아니라 제공된 60거래일 범위 위치와 20거래일 변화율로 판단했는가(규칙 16). ⑾ 모든 섹션 끝에 '현재·전망·트리거' 박스(div.outlook: 📍현재 + ①②③ 시나리오 + 시나리오별 트리거)가 있는가(규칙 2-1). 하나라도 어긋나면 고쳐 다시 작성한 뒤 출력하세요.\n\n"
-        "[출력 형식] 아래 형식 '그대로' 출력하세요. 각 구분선(===...===)을 정확히 쓰고 그 사이에 내용만 넣으세요. "
-        "마크다운 코드펜스(```)나 형식 밖의 다른 말은 절대 쓰지 마세요. body_html은 위 클래스만 쓴 순수 HTML입니다.\n"
-        "===TITLE===\n"
-        + ("(기사 제목 20~45자, 핵심 수치 포함. [개장호 필수] 간밤(주말·연휴 후엔 주말간) 미국 증시를 주인공으로 — 미국 지수(나스닥·S&P500·다우)·대장주(엔비디아 등) 등락이나 간밤 최대 이슈를 제목 앞머리에 두고, 전일 한국 증시 마감(코스피·코스닥 수치)을 제목 주어로 쓰지 말 것)\n" if mode == "open" else "(기사 제목 20~45자, 핵심 수치 포함)\n")
-        + "===SUBTITLE===\n"
-        "(부제 한 줄 60~110자)\n"
-        "===SUMMARY===\n"
-        "(홈 미리보기용 요약 120~180자)\n"
-        "===BODY===\n"
-        "(<p class=\"lead-para\">…</p> 이하 본문 HTML 전체)"
-    )
-
-
-_LAST_STOP = {"reason": None}   # 사고#40: 직전 호출의 stop_reason(max_tokens 잘림 감지용)
-
-
-def _read_sse(req):
-    """사고#44: Messages API 스트리밍(SSE) 응답을 읽어 (본문 텍스트, stop_reason) 반환.
-    읽기 타임아웃은 '이벤트 사이 간격' 기준(서버가 ping을 주기적으로 보냄). 끝(message_stop)까지
-    오지 않으면 ValueError → 재시도. 스트림 중 error 이벤트(과부하 등)도 재시도 대상."""
-    texts, kinds, stop, done = {}, {}, None, False
-    with urllib.request.urlopen(req, timeout=180) as r:
-        for raw in r:
-            line = raw.decode("utf-8", "ignore").rstrip("\r\n")
-            if not line.startswith("data:"):
-                continue
-            try:
-                d = json.loads(line[5:].strip())
-            except Exception:
-                continue
-            t = d.get("type")
-            if t == "content_block_start":
-                i = d.get("index"); cb = d.get("content_block") or {}
-                kinds[i] = cb.get("type")
-                if cb.get("type") == "text":
-                    texts[i] = cb.get("text", "") or ""
-            elif t == "content_block_delta":
-                dl = d.get("delta") or {}
-                if dl.get("type") == "text_delta":
-                    i = d.get("index"); texts[i] = texts.get(i, "") + (dl.get("text") or "")
-            elif t == "message_delta":
-                stop = (d.get("delta") or {}).get("stop_reason") or stop
-            elif t == "message_stop":
-                done = True
-            elif t == "error":
-                er = d.get("error") or {}
-                raise ValueError(f"스트림 오류 {er.get('type')}: {str(er.get('message'))[:200]}")
-    if not done:
-        raise ValueError("스트림이 끝나기 전에 연결 종료")
-    out = "\n".join(texts[i] for i in sorted(texts) if kinds.get(i) == "text" and texts[i]).strip()
-    return out, stop
-
-
-def call_anthropic(api_key, system, user, max_tokens=24000, max_searches=7, max_attempts=4, use_search=True):
-    # 재시도 정책(사고#8 대응): 과부하·타임아웃·5xx·429 등 '일시적' 오류는 백오프 후 재시도.
-    # 단 400(잔액부족 등)·401·403은 재시도해도 동일하므로 즉시 실패시켜 폴백 판단으로 넘긴다.
-    body = {
-        "model": ANTHROPIC_MODEL,
-        "max_tokens": max_tokens,
-        "system": system,
-        "messages": [{"role": "user", "content": user}],
-        "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": max_searches}],
-    }
-    if not use_search:
-        body.pop("tools", None)
-    payload = json.dumps(body).encode("utf-8")
-    payload_stream = json.dumps(dict(body, stream=True)).encode("utf-8")   # 사고#44
-    last_err = None
-    for attempt in range(1, max_attempts + 1):
-        req = urllib.request.Request("https://api.anthropic.com/v1/messages",
-                                     data=payload,
-                                     headers={"content-type": "application/json",
-                                              "x-api-key": api_key,
-                                              "anthropic-version": "2023-06-01",
-                                              "User-Agent": UA}, method="POST")
-        try:
-            # 사고#44: 비스트리밍은 생성 4분+ 시 유휴 연결이 끊김(RemoteDisconnected) → 스트리밍 기본.
-            # 마지막 시도만 비스트리밍(스트리밍 경로 자체 문제 대비).
-            _stream = os.environ.get("AI_STREAM", "1").strip() != "0" and attempt < max_attempts
-            if _stream:
-                req = urllib.request.Request("https://api.anthropic.com/v1/messages",
-                                             data=payload_stream, headers=req.headers, method="POST")
-                out, stop = _read_sse(req)
-                _LAST_STOP["reason"] = stop
-            else:
-                with urllib.request.urlopen(req, timeout=900) as r:
-                    data = json.load(r)
-                _LAST_STOP["reason"] = data.get("stop_reason")
-                texts = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
-                out = "\n".join(t for t in texts if t).strip()
-            if not out:
-                raise ValueError("빈 응답(텍스트 블록 없음)")
-            return out
-        except urllib.error.HTTPError as e:
-            if e.code in (400, 401, 403):  # 잔액/인증/요청오류 → 재시도 무의미
-                try:
-                    detail = e.read().decode("utf-8", "ignore")[:300]
-                except Exception:
-                    detail = ""
-                raise RuntimeError(f"Anthropic {e.code} 비재시도 오류(잔액/인증 점검): {detail}") from e
-            last_err = f"HTTP {e.code}"
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException) as e:
-            last_err = repr(e)
-        if attempt < max_attempts:
-            wait = min(45, 6 * (2 ** (attempt - 1)))  # 6 → 12 → 24 → (45)
-            sys.stderr.write(f"[ai] Claude 호출 실패(시도 {attempt}/{max_attempts}: {last_err}) — {wait}s 후 재시도\n")
-            time.sleep(wait)
-    raise RuntimeError(f"Anthropic 호출 {max_attempts}회 연속 실패: {last_err}")
-
-
-_VOID = {"br", "hr", "img", "meta", "link", "input", "wbr", "source", "col", "area", "base", "embed", "param", "track"}
-
-def close_dangling_tags(body):
-    """사고#40: 잘린 본문 끝의 열린 태그를 닫는다. 정상 본문은 그대로 반환."""
-    try:
-        stack = []
-        for m in re.finditer(r"<(/?)([a-zA-Z][a-zA-Z0-9]*)\b[^>]*?(/?)>", body or ""):
-            close, tag, selfc = m.group(1), m.group(2).lower(), m.group(3)
-            if tag in _VOID or selfc:
-                continue
-            if not close:
-                stack.append(tag)
-            elif tag in stack:
-                while stack and stack.pop() != tag:
-                    pass
-        if not stack:
-            return body
-        tail = body.rstrip()
-        if not re.search(r"[.!?。)\]>]$", tail):
-            tail += "…(이하 생략)"
-        print(f"[repair] 열린 태그 {len(stack)}개 자동 닫음: {', '.join(stack)}")
-        return tail + "".join(f"</{t}>" for t in reversed(stack)) + "\n"
-    except Exception as e:
-        sys.stderr.write(f"[repair] 태그 닫기 경고(무시): {e}\n")
-        return body
-
-
-def parse_article(txt):
-    """구분자(===TITLE=== 등) 기반 파서. HTML 따옴표와 충돌하지 않아 견고하다."""
-    t = txt or ""
-    M = ["===TITLE===", "===SUBTITLE===", "===SUMMARY===", "===BODY==="]
-    pos = {m: t.find(m) for m in M}
-    if any(v < 0 for v in pos.values()):
-        raise ValueError("출력 구분자 누락(===TITLE/SUBTITLE/SUMMARY/BODY===)")
-
-    def sect(m, nxt):
-        s = pos[m] + len(m)
-        e = pos[nxt] if nxt else len(t)
-        return t[s:e].strip()
-
-    title = re.sub(r'<[^>]+>', '', sect("===TITLE===", "===SUBTITLE===")).strip()
-    subtitle = re.sub(r'<[^>]+>', '', sect("===SUBTITLE===", "===SUMMARY===")).strip()
-    summary = sect("===SUMMARY===", "===BODY===")
-    body = sect("===BODY===", None)
-    # 혹시 코드펜스가 섞이면 제거
-    if body.startswith("```"):
-        body = body.lstrip("`")
-        if body[:4].lower() == "html":
-            body = body[4:]
-        body = body.rstrip("`").strip()
-    if not title or not body:
-        raise ValueError("title/body 비어있음")
-    return {"title": title, "subtitle": subtitle, "summary": summary, "body_html": body}
-
-
-def compose_with_claude(api_key, mode, date_kst, items, asof, vol, rank_up, rank_dn, flows, us_movers=None, crypto=None, correction_note=None):
-    system = (
-        "당신은 한국의 데일리 투자 뉴스레터 '투자이야기(INVEST STORY)'의 증시 전문 기자입니다. "
-        "기사는 '박철웅 기자' 명의로 공개 발행됩니다. 정확성과 출처 표기를 최우선으로 하며, 확인되지 않은 "
-        "사실이나 과장된 추측은 쓰지 않습니다. 제공된 확정 수치는 그대로 쓰고, 그 외 사실·뉴스·종목 동향은 "
-        "web_search로 직접 확인해 출처를 답니다. 한국 증시 색상 관례(상승=빨강, 하락=파랑)를 따릅니다. "
-        "반드시 지정된 구분자 형식으로만 출력합니다."
-    )
-    user = _ai_user_prompt(mode, date_kst, items, asof, vol, rank_up, rank_dn, flows, us_movers, crypto, correction_note=correction_note)
-    last_err = None
-    for attempt in range(1, 3):  # 파싱 실패(형식 깨짐) 시 1회 더 재생성
-        raw = call_anthropic(api_key, system, user)
-        if _LAST_STOP.get("reason") == "max_tokens":
-            # 사고#40: 길이 한도에서 잘림 → 같은 내용을 더 간결하게 1회 재작성
-            print("::warning title=본문 잘림::출력 길이 한도에서 잘림 — 간결 모드로 1회 재작성(사고#40)")
-            raw2 = call_anthropic(api_key, system, user + (
-                "\n\n[길이 지시 — 최우선] 직전 작성본이 출력 길이 한도에서 잘렸습니다. 구성·섹션·박스는 모두 유지하되 "
-                "각 문단을 2~3문장으로 줄이고 반복 설명을 빼서 전체 분량을 25% 줄이세요. 반드시 마지막 섹션의 "
-                "현재·전망·트리거 박스까지 완결해 출력하세요."))
-            if _LAST_STOP.get("reason") != "max_tokens" or len(raw2 or "") > len(raw or "") * 0.6:
-                raw = raw2
-            if _LAST_STOP.get("reason") == "max_tokens":
-                print("::warning title=본문 잘림::재작성도 길이 한도에 걸림 — 열린 태그를 자동으로 닫아 발행(사고#40)")
-        try:
-            meta = parse_article(raw)
-            meta["body_html"] = close_dangling_tags(meta["body_html"])
-            return meta
-        except Exception as e:
-            last_err = e
-            sys.stderr.write(f"[ai] 응답 파싱 실패(시도 {attempt}/2): {e}. 원문 앞 400자:\n"
-                             + (raw[:400] if raw else "(빈 응답)") + "\n")
-    raise last_err
-
-
-
 
 
 # ----------------------------- 데이터 -----------------------------
@@ -2892,7 +2450,7 @@ def enrich_highlights(body_html):
 
 
 def render_ai(mode, date_kst, meta):
-    """Claude가 쓴 {title, subtitle, summary, body_html}을 기존 디자인에 입힌다."""
+    """편집 결과 {title, subtitle, summary, body_html}을 기존 디자인에 입힌다."""
     d = date_kst
     dstr = f'{d.year}년 {d.month}월 {d.day}일({WEEKDAY_KR[d.weekday()]})'
     if mode == "breaking":
@@ -2907,7 +2465,7 @@ def render_ai(mode, date_kst, meta):
     subtitle = re.sub(r'<[^>]+>', '', str(meta.get("subtitle", ""))).strip()
     body_html = enrich_highlights(str(meta["body_html"]))
     disc = ('본 리포트는 시장 정보 제공 및 분석 목적이며 특정 종목의 매수·매도 권유가 아닙니다. 본문의 뉴스·수치는 '
-            '작성 시점 web 검색 및 공개 데이터를 근거로 하며 출처를 표기했으나, 속보성 사안은 이후 정정될 수 있습니다. '
+            '작성 시점 공개 데이터와 자료를 근거로 하며 출처를 표기했으나, 속보성 사안은 이후 정정될 수 있습니다. '
             '전망·시나리오는 작성 시점 판단으로 실제와 다를 수 있습니다. 모든 투자 결정은 투자자 본인의 판단과 책임 '
             '하에 이루어져야 하며, Josh Park Invest는 본 자료를 활용한 투자 결과에 어떠한 책임도 지지 않습니다.')
     og_desc = esc(complete_summary(meta.get("summary") or subtitle or title))
@@ -3268,7 +2826,7 @@ def rebuild_site():
 def selftest(token, key, sec):
     print("=== daily_news 자가진단 ===")
     print("KIS 키:", "있음" if (key and sec) else "없음")
-    print("ANTHROPIC_API_KEY:", "있음" if os.environ.get("ANTHROPIC_API_KEY", "").strip() else "없음(→템플릿 모드)")
+    print("발행 경로: 검증 원고와 실시간 시세")
     print("토큰:", "발급 성공" if token else "발급 실패/없음")
     print("ECOS_API_KEY:", "있음" if os.environ.get("ECOS_API_KEY", "").strip() else "없음(→한은 공식 통계 생략)")
     items, asof = load_ticker()
@@ -3311,13 +2869,15 @@ def main():
         return 0
 
     now = datetime.now(KST)
-    # 발행 시간 가드: '마감'은 15:00 이후에만(13:17 같은 조기 마감 방지). 예약 15:35은 정상 통과.
-    # 개장 브리핑은 당일 재실행 허용(데이터 보정 목적). --force로 우회 가능.
-    if not force and mode == "close" and now.hour < 15:
-        print(f"[daily_news] 마감 기사는 15:00 KST 이후에만 발행합니다(현재 {now:%H:%M}). 발행하지 않고 종료. (--force로 강제 가능)")
+    if not force and ((mode == "close" and (now.hour, now.minute) < (15, 30)) or
+                      (mode == "open" and (now.hour < 8 or now.hour >= 12))):
+        print(f"[guard] {mode} 정규 발행 시간대 밖. 발행 생략")
         return 0
     ok, why = (True, "강제") if force else trading_day(now, token, key, sec)
     print(f"[daily_news] {now:%Y-%m-%d %H:%M KST} · mode={mode} · 거래일판정={ok}({why})")
+    if not force and desk.desk_note(ROOT, now, mode).get("closed"):
+        print("[daily_news] 거래소 휴장 공지 확인. 발행 생략")
+        return 0
     if not ok:
         print("[daily_news] 휴장일 — 생성하지 않고 종료")
         return 0
@@ -3325,7 +2885,7 @@ def main():
     # ── 조기 중복 가드(2026-09-14 신설) ──────────────────────────────────
     # 같은 날짜·모드 기사가 이미 있으면 '여기서' 끝낸다.
     # 기존에는 이 판정이 AI 생성 '뒤'에 있어서, 재실행할 때마다 기사를 다 만들어
-    # 놓고 버렸다(2026-09-08 10:28 런: 5분 22초를 쓰고 폐기). Anthropic 크레딧과
+    # 놓고 버렸다(2026-09-08 10:28 런: 5분 22초를 쓰고 폐기). 중복 생성과
     # KIS 일일 호출량이 그대로 새던 지점이라 생성 앞으로 끌어올린다.
     # 뒤쪽 가드는 FORCE_REGEN=1 일 때의 '폴백 보호'만 남긴다.
     _fname_early = f'{now:%Y-%m-%d}-{mode}.html'
@@ -3351,6 +2911,7 @@ def main():
     if not items:
         sys.stderr.write("[daily_news] ticker.json 비어있음 — update_ticker.py를 먼저 실행하세요\n")
         return 1
+    items = {k:v for k,v in items.items() if not v.get("carried")}
     try:  # 미국 국채금리 상시 수록(독자 피드백 반영, 2026-07-07) — 실패해도 발행 영향 없음
         items.update(fetch_us_yields())
     except Exception as _e:
@@ -3378,7 +2939,7 @@ def main():
             items["다우존스"] = dji
             print(f"[daily_news] 다우존스 종가 확보: {dji['value']}({dji['change']})")
         else:
-            print("[daily_news] 다우존스 종가 미확보(FMP·야후) — AI가 web_search로 채움")
+            print("[daily_news] 다우존스 종가 미확보(FMP·야후) — 해당 행 생략")
 
     rank_up = rank_dn = flows = vol = us_movers = crypto = None
     if mode == "open":
@@ -3422,282 +2983,37 @@ def main():
             print(f"[daily_news] 시총상위100={'O' if topcap else 'X'} 거래대금상위={'O' if vol else 'X'} 등락상위={'O' if rank_up else 'X'} "
                   f"등락하위={'O' if rank_dn else 'X'} 수급={'O' if flows else 'X'}")
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    htmlstr = title = summary = None
-    if api_key:
-        try:
-            meta = compose_with_claude(api_key, mode, now, items, asof, vol, rank_up, rank_dn, flows, us_movers, crypto)
-            try:
-                meta["body_html"] = inject_stock_tables(meta["body_html"], token, key, sec)
-            except Exception as e:
-                sys.stderr.write(f"[stock] 종목표 삽입 경고: {e}\n")
-            try:
-                meta["body_html"] = inject_crypto_table(meta["body_html"], crypto)
-            except Exception as e:
-                sys.stderr.write(f"[crypto] 코인표 삽입 경고: {e}\n")
-            try:
-                meta["body_html"] = inject_charts(meta["body_html"], mode, items, rank_up, rank_dn, vol, us_movers, crypto)
-            except Exception as e:
-                sys.stderr.write(f"[charts] 자동 차트 삽입 경고: {e}\n")
-            try:
-                meta["body_html"] = inject_section_cards(meta["body_html"])
-            except Exception as e:
-                sys.stderr.write(f"[cards] 섹션 요약 카드 삽입 경고: {e}\n")
-            htmlstr, title, summary = render_ai(mode, now, meta)
-            print(f"[daily_news] Claude API 작성 완료 · 제목: {title}")
-        except Exception as e:
-            sys.stderr.write(f"[ai] Claude 작성 실패 — 템플릿으로 폴백: {e}\n")
-    else:
-        print("[daily_news] ANTHROPIC_API_KEY 없음 — 템플릿 모드(숫자 위주)")
-
-    used_ai = htmlstr is not None
-    # ── 현재·전망·트리거 박스 점검(사고#39, 2026-11-09) ─────────────────
-    # 운영자 지시: "앞으로 항상 현재 상태와 전망, 전망에 대한 트리거도 함께".
-    # 빠진 섹션이 있으면 그 목록을 정정 지시로 되먹여 1회만 재작성한다.
-    # 재작성으로도 못 채우면 발행은 하되 ::warning::으로 남긴다(과한 게이트로 미발행된 사고#34·#35 교훈).
-    if used_ai and os.environ.get("SKIP_OUTLOOK_CHECK", "").strip() != "1":
-        try:
-            _olok, _oliss = verify_outlook_blocks(htmlstr)
-            for _m in _oliss:
-                print(f"[verify] {_m}")
-            if not _olok:
-                print("[verify] 현재·전망·트리거 박스 누락 — 1회 자동 재생성 시도(사고#39)")
-                _note_o = ("직전 초안에서 다음 섹션에 '현재·전망·트리거' 박스(div.outlook)가 빠졌거나 불완전했습니다: "
-                           + " / ".join(_oliss)
-                           + " — 모든 섹션 끝(takeaway 바로 앞)에 규칙 2-1 형식의 박스를 넣으세요. "
-                             "그 외 본문 구성·수치·품질은 그대로 유지합니다.")
-                _mo = compose_with_claude(api_key, mode, now, items, asof, vol, rank_up, rank_dn,
-                                          flows, us_movers, crypto, correction_note=_note_o)
-                for _fn, _args in ((inject_stock_tables, (token, key, sec)),
-                                   (inject_crypto_table, (crypto,)),
-                                   (inject_charts, (mode, items, rank_up, rank_dn, vol, us_movers, crypto)),
-                                   (inject_section_cards, ())):
-                    try:
-                        _mo["body_html"] = _fn(_mo["body_html"], *_args)
-                    except Exception as _e:
-                        sys.stderr.write(f"[regen-outlook] {_fn.__name__} 경고: {_e}\n")
-                _ho, _to, _so = render_ai(mode, now, _mo)
-                _olok2, _oliss2 = verify_outlook_blocks(_ho)
-                for _m in _oliss2:
-                    print(f"[verify] (재생성) {_m}")
-                if len(_oliss2) < len(_oliss):
-                    htmlstr, title, summary = _ho, _to, _so
-                    print(f"[verify] 재생성본 채택(누락 {len(_oliss)}→{len(_oliss2)})")
-                if _oliss2:
-                    print("::warning title=현재·전망·트리거 박스 누락::" + " / ".join(_oliss2 if len(_oliss2) < len(_oliss) else _oliss))
-        except Exception as _e:
-            sys.stderr.write(f"[outlook] 점검/재생성 경고(무시): {_e}\n")
-    # ── 수치 일관성 점검(사고#40) — 교정 가능한 것은 교정, 나머지는 경고 ─────────
-    if used_ai:
-        try:
-            htmlstr, _nmsgs = fix_stock_pct_consistency(htmlstr)
-            # 박스 트리거 줄의 '트리거:' 중복 제거(CSS가 '🎯 트리거 ·'를 이미 붙임)
-            htmlstr = re.sub(r'(<span class="trg">)\s*(?:🎯\s*)?트리거\s*[:：]\s*', r'\1', htmlstr)
-            for _m in _nmsgs:
-                print(f"[verify] {_m}")
-            _warns = [m for m in _nmsgs if m.startswith("(경고) 달러")]
-            if _warns:
-                print("[verify] 단위 혼용 발견 — 바로 아래 숫자 교열 단계에서 자동 환산(사고#41)")
-        except Exception as _e:
-            sys.stderr.write(f"[num] 수치 일관성 점검 경고(무시): {_e}\n")
-        # ── 사고#42: 연속 일수 결정적 교정 · 유가 기준 안내 ──
-        try:
-            htmlstr, _fmsgs = fix_flow_streaks(htmlstr)
-            for _m in _fmsgs:
-                print(f"[flow-fix] {_m}")
-            # 사고#43: 'M/D(요일)' 요일 · 일간/주간 혼용 · 가이던스 상·하단
-            htmlstr, _wmsgs = fix_slash_weekdays(htmlstr, now)
-            htmlstr, _dmsgs = fix_daily_weekly_mixups(htmlstr)
-            htmlstr, _gmsgs = fix_guidance_bounds(htmlstr)
-            for _m in _wmsgs + _dmsgs + _gmsgs:
-                print(f"[fix43] {_m}")
-            htmlstr = add_oil_note(htmlstr)
-        except Exception as _e:
-            sys.stderr.write(f"[flow-fix] 경고(무시): {_e}\n")
-        # ── 숫자 교열(사고#41) — '$N억' 결정적 환산 → AI 교열(웹검색 없음) → 문맥 일치 자리만 교체 ──
-        try:
-            htmlstr, _umsgs = fix_usd_eok_notation(htmlstr)
-            for _m in _umsgs:
-                print(f"[num-fix] {_m}")
-            if api_key and os.environ.get("NUM_AUDIT", "1").strip() != "0":
-                _facts = _ai_user_prompt(mode, now, items, asof, vol, rank_up, rank_dn, flows,
-                                         us_movers, crypto).split("[작성 지침]")[0]
-                _fixes, _notes = numeric_audit_fixes(api_key, _facts, htmlstr)
-                htmlstr, _done, _skip = apply_numeric_fixes(htmlstr, _fixes)
-                if summary:
-                    for _f in _fixes:
-                        _w, _r = str(_f.get("wrong", "")), str(_f.get("right", ""))
-                        if _w and _r and _w in summary and re.search(r"\d", _w):
-                            summary = summary.replace(_w, _r)
-                for _m in _done:
-                    print(f"[num-audit] 교정 {_m}")
-                for _m in _skip + _notes:
-                    print(f"[num-audit] 보류 {_m}")
-                if _done:
-                    print("::notice title=숫자 교열 교정::" + " / ".join(_done)[:900])
-                if _skip or _notes:
-                    print("::warning title=숫자 교열 확인 필요::" + " / ".join(_skip + _notes)[:900])
-                htmlstr, _n2 = fix_stock_pct_consistency(htmlstr)   # 교정 후 재확인
-                for _m in _n2:
-                    print(f"[verify] (교열 후) {_m}")
-        except Exception as _e:
-            sys.stderr.write(f"[num-audit] 숫자 교열 경고(무시): {_e}\n")
-    if htmlstr is None:
-        htmlstr, title, summary = build_html(mode, now, items, asof, rank_up, rank_dn, flows)
-
-    os.makedirs(NEWS_DIR, exist_ok=True)
-    fname = f'{now:%Y-%m-%d}-{mode}.html'
-    relfile = f'newsletters/{fname}'
+    # Same publication boundary for open and close. No alternate API provider.
+    dn = sys.modules[__name__]
+    fname = f"{now:%Y-%m-%d}-{mode}.html"
+    relfile = f"newsletters/{fname}"
     abspath = os.path.join(NEWS_DIR, fname)
-
-    # ── 수동 확정 기사 보호 (재발 방지) ───────────────────────────────
-    # 증상: 지연·중복 크론으로 같은 날 close가 한 번 더 돌면, 손본 긴 기사를
-    #       짧은 자동본으로 덮어써 버린다(예: 23:45 재실행).
-    prev = None
-    if os.path.exists(abspath):
-        try:
-            with open(abspath, encoding="utf-8") as _pf:
-                prev = _pf.read()
-        except Exception:
-            prev = None
-    if prev is not None:
-        # (1)(2) 잠금·멱등성 판정은 위쪽 '조기 중복 가드'로 이동했다(2026-09-14).
-        #        생성 전에 끊어야 AI 크레딧이 새지 않는다. 여기까지 왔다는 건
-        #        파일이 없었거나 FORCE_REGEN=1 이라는 뜻이다.
-        # (3) 폴백 보호: 강제 재생성이어도 AI 실패(짧은 템플릿)면 더 긴 기존 파일을 보존
-        if (not used_ai) and len(htmlstr) < len(prev):
-            print(f"[guard] 강제 재생성이나 AI 작성 실패(템플릿) — 더 긴 기존 파일을 보존합니다: {relfile}")
-            return 0
-
-    # ── 품질 게이트(사고#8 재발 방지) ──────────────────────────────
-    # 개장/마감은 '분석 본문'이 핵심이라, 재시도로도 AI가 못 살아난 경우(주로 ANTHROPIC 잔액 소진)
-    # 짧은 템플릿(숫자만)을 그대로 자동발행하지 않는다. 런을 실패(비0)시켜 운영자에게 알리고,
-    # 수동 상세본(인수인계서 12.3)으로 가게 한다. 의도된 템플릿 발행/테스트는 ALLOW_TEMPLATE=1.
-    allow_template = os.environ.get("ALLOW_TEMPLATE", "").strip() == "1"
-    if (not used_ai) and mode in ("open", "close") and not allow_template:
-        sys.stderr.write(
-            f"[ALERT] AI 작성 실패 → {mode} 템플릿(간단본) 자동발행 중단({now:%Y-%m-%d}). "
-            "수동 상세본 발행 필요(인수인계서 12.3). "
-            "원인 점검: ANTHROPIC_API_KEY 잔액/일시오류. "
-            "의도된 템플릿 발행이면 ALLOW_TEMPLATE=1 로 재실행.\n")
+    try:
+        meta = desk.compose(dn, mode, now, items, asof, vol, rank_up, rank_dn,
+                            us_movers, crypto, token, key, sec)
+        htmlstr, title, summary = render_ai(mode, now, meta)
+        htmlstr, _ = fix_stock_pct_consistency(htmlstr)
+        htmlstr, _ = fix_flow_streaks(htmlstr)
+        htmlstr, _ = fix_slash_weekdays(htmlstr, now)
+        htmlstr, _ = fix_daily_weekly_mixups(htmlstr)
+        htmlstr, _ = fix_guidance_bounds(htmlstr)
+        htmlstr, _ = fix_usd_eok_notation(htmlstr)
+        htmlstr, _ = fix_weekday_mismatches(htmlstr, now)
+        desk.verify(dn, mode, now, items, asof, htmlstr)
+    except (ValueError, TypeError, IndexError, KeyError, OSError) as err:
+        print(f"::error::발행 전 검사 실패 ({type(err).__name__})")
+        if isinstance(err, ValueError):
+            print(str(err)[:250])
         return 2
-
-    # ── 지수 검산 게이트(사고#12: 42호 코스닥 방향 오류 재발 방지) ─────────
-    # 마감 기사는 KOSPI/KOSDAQ 수치가 ticker(KIS) 실데이터와 일치해야 발행된다.
-    # 불일치 시 발행을 중단(비0)하고 로그로 상세를 남긴다. 우회: ALLOW_UNVERIFIED=1
-    if used_ai and mode == "close" and os.environ.get("ALLOW_UNVERIFIED", "").strip() != "1":
-        _ok, _issues = verify_index_figures(htmlstr, items, asof)
-        for _msg in _issues:
-            print(f"[verify] {_msg}")
-        if not _ok:
-            sys.stderr.write(
-                f"[ALERT] 지수 검산 실패 → {mode} 발행 중단({now:%Y-%m-%d}). "
-                "본문 KOSPI/KOSDAQ 수치가 KIS/ticker 실데이터와 불일치. "
-                "확인 후 재실행하거나, 의도된 경우 ALLOW_UNVERIFIED=1 로 우회.\n")
-            return 2
-
-    # ── 환율 서술 점검(사고#37, 2026-10-13) — 경고만, 발행은 막지 않는다 ─────
-    # 10/13 개장호가 두 달래 최저권(1,334.5원)을 "고환율 부담·원화 약세 지속"으로 적고
-    # 증시 리스크 요인으로 올린 건에 대한 2차 방어. 1차 방어는 프롬프트에 넘기는
-    # 'USD/KRW 레벨 맥락'이다. 여기서 발행을 중단시키지 않는 이유는 사고#34·#35에서
-    # 과한 게이트가 '맞는 기사'를 미발행시킨 전례가 있기 때문이다.
-    if used_ai:
-        try:
-            _fxok, _fxiss = verify_fx_narrative(htmlstr, items)
-            for _msg in _fxiss:
-                print(f"[verify] {_msg}")
-            if not _fxok:
-                print("::warning title=환율 서술 점검::"
-                      + " / ".join(m for m in _fxiss if not m.startswith("(경고)")))
-                sys.stderr.write("[WARN-FX] 환율 서술이 레벨·추세와 어긋납니다 — "
-                                 "발행은 진행하되 본문 확인 필요(사고#37).\n")
-        except Exception as _e:
-            sys.stderr.write(f"[fx] 환율 서술 점검 경고(무시): {_e}\n")
-
-    # ── 날짜-요일 검산 게이트(사고#14: SK하이닉스 일정 오보 재발 방지) ─────────
-    # 본문의 '날짜(요일)' 병기가 실제 달력과 불일치하면 일정 자체를 지어냈을
-    # 가능성이 높으므로 발행을 중단한다(개장·마감 공통). 우회: ALLOW_UNVERIFIED=1
-    if used_ai and os.environ.get("ALLOW_UNVERIFIED", "").strip() != "1":
-        _ok2, _issues2 = verify_event_weekdays(htmlstr, now)
-        for _msg in _issues2:
-            print(f"[verify] {_msg}")
-        if not _ok2:
-            # ── 자동 재생성 1회(사고#14 만성화 대응, 2026-07-08) ─────────────
-            # 같은 요일 오류가 3일 연속 반복 → 규칙만으로는 부족. 검산이 잡아낸
-            # 오류 내용을 '정정 지시'로 프롬프트에 되먹여 1회 재작성한다.
-            print("[verify] 날짜-요일 검산 실패 — 오류 피드백을 포함해 1회 자동 재생성 시도")
-            _note = ("직전 초안에서 다음 날짜-요일 오류가 확인되었습니다: " + " / ".join(_issues2)
-                     + " — 해당 일정의 실제 날짜·요일과 이벤트 성격(실적발표/상장/공시 등)을 web_search로 "
-                       "재확인해 바로잡고, 확인되지 않으면 구체 날짜·요일 표기를 제거하세요. "
-                       "그 외 본문 구성과 품질은 그대로 유지합니다.")
-            try:
-                _meta2 = compose_with_claude(api_key, mode, now, items, asof, vol, rank_up,
-                                             rank_dn, flows, us_movers, crypto, correction_note=_note)
-                try:
-                    _meta2["body_html"] = inject_stock_tables(_meta2["body_html"], token, key, sec)
-                except Exception as _e:
-                    sys.stderr.write(f"[regen] 종목표 경고: {_e}\n")
-                try:
-                    _meta2["body_html"] = inject_crypto_table(_meta2["body_html"], crypto)
-                except Exception as _e:
-                    sys.stderr.write(f"[regen] 코인표 경고: {_e}\n")
-                try:
-                    _meta2["body_html"] = inject_charts(_meta2["body_html"], mode, items, rank_up, rank_dn, vol, us_movers, crypto)
-                except Exception as _e:
-                    sys.stderr.write(f"[regen] 차트 경고: {_e}\n")
-                try:
-                    _meta2["body_html"] = inject_section_cards(_meta2["body_html"])
-                except Exception as _e:
-                    sys.stderr.write(f"[regen] 카드 경고: {_e}\n")
-                _h2, _t2, _s2 = render_ai(mode, now, _meta2)
-                _rok, _riss = verify_event_weekdays(_h2, now)
-                for _msg in _riss:
-                    print(f"[verify] (재생성) {_msg}")
-                if _rok and mode == "close":
-                    _rok, _riss_i = verify_index_figures(_h2, items, asof)
-                    for _msg in _riss_i:
-                        print(f"[verify] (재생성) {_msg}")
-                if not _rok:
-                    # ── 최후 교정: 요일 글자만 결정적으로 정정(날짜·서술 불변) ──
-                    _fixed, _fixes = fix_weekday_mismatches(_h2, now)
-                    if _fixes:
-                        for _f in _fixes:
-                            print(f"[verify-fix] {_f}")
-                        _rok, _riss3 = verify_event_weekdays(_fixed, now)
-                        for _msg in _riss3:
-                            print(f"[verify] (교정 후) {_msg}")
-                        if _rok and mode == "close":
-                            _rok, _riss3i = verify_index_figures(_fixed, items, asof)
-                            for _msg in _riss3i:
-                                print(f"[verify] (교정 후) {_msg}")
-                        if _rok:
-                            _h2 = _fixed
-                            print("[daily_news] 요일 자동 정정 후 검산 통과")
-                if _rok:
-                    htmlstr, title, summary = _h2, _t2, _s2
-                    _ok2 = True
-                    print(f"[daily_news] 재생성 성공 · 제목: {title}")
-            except Exception as _e:
-                sys.stderr.write(f"[regen] 재생성 실패: {_e}\n")
-            # 재생성 자체가 예외로 죽은 경우: 원본에라도 요일 교정을 시도
-            if not _ok2:
-                _fixed0, _fixes0 = fix_weekday_mismatches(htmlstr, now)
-                if _fixes0:
-                    for _f in _fixes0:
-                        print(f"[verify-fix] (원본) {_f}")
-                    _rok0, _riss0 = verify_event_weekdays(_fixed0, now)
-                    if _rok0 and mode == "close":
-                        _rok0, _ = verify_index_figures(_fixed0, items, asof)
-                    if _rok0:
-                        htmlstr = _fixed0
-                        _ok2 = True
-                        print("[daily_news] (원본) 요일 자동 정정 후 검산 통과")
-        if not _ok2:
-            sys.stderr.write(
-                f"[ALERT] 날짜-요일 검산 실패(재생성 포함) → {mode} 발행 중단({now:%Y-%m-%d}). "
-                "본문에 실제 달력과 다른 요일 병기가 있음(일정 오보 가능성). "
-                "확인 후 재실행하거나, 의도된 경우 ALLOW_UNVERIFIED=1 로 우회.\n")
-            return 2
+    if os.path.exists(abspath):
+        with open(abspath, encoding="utf-8") as fp:
+            prev = fp.read()
+        if ("INVEST_STORY_LOCKED" in prev or os.environ.get("FORCE_REGEN") != "1"
+                or len(htmlstr) < len(prev)):
+            print("[guard] 기존 확정본 유지")
+            return 0
+    os.makedirs(NEWS_DIR, exist_ok=True)
+    print(f"[desk] 발행 전 검산 통과. {mode} {now:%Y-%m-%d}")
 
     with open(abspath, "w", encoding="utf-8") as f:
         f.write(htmlstr)

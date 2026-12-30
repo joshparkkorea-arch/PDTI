@@ -1,0 +1,41 @@
+name: market-desk-check
+on:
+  push:
+    paths:
+      - 'tools/daily_news.py'
+      - 'tools/market_report.py'
+      - 'tools/test_market_report.py'
+      - '.github/workflows/market-desk-check.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Isolated open and close reports
+        run: python tools/test_market_report.py -v
+      - name: Read-only market adapter smoke test without subscription keys
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "tools")
+          import daily_news as dn
+          import market_report as desk
+          now = dn.datetime.now(dn.KST)
+          items, stamp = dn.load_ticker()
+          assert {"KOSPI", "KOSDAQ", "나스닥", "S&P 500"}.issubset(items)
+          for k in desk.KR:
+              print("KR daily bar", k, bool(desk.day_bars(dn, k, now)[0]))
+          print("Naver candidate count", len(desk.volume_screen(dn)))
+          print("KR market", bool(desk.kr_daily(dn, "005930", now) or dn.yahoo_kr_stock_fallback("005930")))
+          print("US market", bool(dn.yahoo_stock_fallback("AAPL")))
+          print("Investor data", bool(dn.fetch_investor_history()[0]))
+          print("Crypto", bool(dn.fetch_crypto_movers(fx_fallback=items["USD/KRW"]["value"])))
+          PY
