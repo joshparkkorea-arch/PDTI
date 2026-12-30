@@ -4,7 +4,7 @@ Input is a dated, reviewed desk note (optional) plus independent market data.
 All external prose is plain text. A missing note never promotes yesterday's news.
 """
 from datetime import datetime, timedelta
-from html import escape as esc, unescape
+from html import escape as esc
 from html.parser import HTMLParser
 from pathlib import Path
 import json
@@ -163,32 +163,42 @@ def indices(dn, now, mode, items, asof):
             raise ValueError(f"{name} 당일 지수 누락")
         item.update(value=f"{val:,.2f}", change=fmt(delta), dir=color(delta))
     if mode == "close":
-        return "국내 지수는 " + ("네이버증권 당일 일별 시세" if len(sources) == 2 else
+        return "국내 지수는 " + ("네이버증권 당일 일별 시세(잠정)" if len(sources) == 2 else
             "장 마감 직후 수집한 잠정치") + " 기준입니다. 거래소 확정 집계와 차이가 있을 수 있습니다."
     return "미국 지수는 최근 정규장 기준입니다. 국내 지수는 개장 전 비교용으로만 표시합니다."
 
 
 def volume_screen(dn):
-    """Naver volume screen, sorted locally by traded value. Not an exchange-wide ranking."""
-    results = []
-    for sosok in (0, 1):
-        try:
-            page = dn._http_text(f"https://finance.naver.com/sise/sise_quant.naver?sosok={sosok}",
-                                 timeout=7, enc="euc-kr")
-            for tr in re.findall(r"<tr\b[^>]*>(.*?)</tr>", page, re.S | re.I):
-                name = re.search(r"item/main\.naver\?code=(\d{6})[^>]*>([^<>]+)</a>", tr)
-                if not name:
-                    continue
-                cells = [unescape(re.sub(r"<[^>]+>", "", s)).strip() for s in
-                         re.findall(r"<td\b[^>]*>(.*?)</td>", tr, re.S | re.I)]
-                if len(cells) < 7 or "%" not in cells[4]:
-                    continue
-                val = number(cells[6])
-                if val and val > 0 and not re.match(r"^(KODEX|TIGER|SOL |PLUS |ACE |RISE |HANARO|KIWOOM|KoAct|ETN)", name[2]):
-                    results.append((val, name[1], unescape(name[2].strip())))
-        except (ValueError, OSError, IndexError):
-            pass
-    return [(c, n) for _, c, n in sorted(results, reverse=True)[:8]]
+    """Value-ranked candidates. When that feed is down, compare a public large-cap sample."""
+    feeds = [
+        "https://m.stock.naver.com/front-api/stock/domestic/stockList?sortType=priceTop&category={}&page=1&pageSize=20",
+        "https://m.stock.naver.com/api/stocks/marketValue/{}?page=1&pageSize=60",
+    ]
+    for feed in feeds:
+        results = {}
+        for market in KR:
+            try:
+                data = json.loads(dn._http_text(feed.format(market), timeout=6))
+                rows = data.get("result", data) if isinstance(data,dict) else data
+                if isinstance(rows,dict):
+                    rows = rows.get("stocks") or rows.get("stockList") or rows.get("list") or []
+                for row in rows:
+                    code = str(row.get("itemCode") or row.get("stockCode") or row.get("code") or "")
+                    name = text(row.get("stockName") or row.get("name"), 45)
+                    if not name or not re.fullmatch(r"\d{6}", code):
+                        continue
+                    if re.match(r"^(KODEX|TIGER|SOL |PLUS |ACE |RISE |HANARO|KIWOOM|KoAct|ETN)", name):
+                        continue
+                    # Consistent proxy across both markets, never represented as exchange rank or exact turnover.
+                    price = number(row.get("closePrice") or row.get("currentPrice") or row.get("tradePrice"))
+                    qty = number(row.get("accumulatedTradingVolume") or row.get("tradingVolume") or row.get("volume"))
+                    if price and qty and price > 0 and qty > 0:
+                        results[code] = (price * qty, name)
+            except (AttributeError, ValueError, TypeError, OSError, IndexError):
+                continue
+        if len(results) >= 5:
+            return [(c, results[c][1]) for c in sorted(results, key=lambda c: results[c][0], reverse=True)[:8]]
+    return []
 
 
 def kr_daily(dn, code, now):
@@ -220,7 +230,9 @@ def stock_rows(dn, mode, now, desk, movers, vol, token, key, secret):
     names += [(k, v[0]) for k, v in notes.items()]
     if not is_us and len(names) < 5:
         names += volume_screen(dn)
-    order = dict(names + list(fallback))
+    order = {}
+    for code, name in names + list(fallback):
+        order.setdefault(code, name)
     out = []
     for code, name in list(order.items())[:12]:
         if len(out) == 5:
@@ -365,7 +377,7 @@ def company(dn, code, name, q, rate, index, ref, desk, mode):
     main = f"{index} 대비 {abs(diff):.2f}%포인트 " + ("강했습니다." if diff>0 else "약했습니다.")
     if abs(diff) < .005:
         main = f"{index}와 등락률이 같았습니다."
-    parts = [f"<h3>{esc(name)} · {esc(code)}</h3>", dn.std_stock_table(name, code, q)]
+    parts = [f"<h3>{esc(name)} · {esc(code)}</h3>", dn.std_stock_table(name, code, q).replace("금일 종가", "마감 직후 시세" if mode=="close" else "정규장 종가")]
     if extra:
         parts.append(para(extra[1]) + '<p class="small">관련 자료  ' + source(extra[2]) + "</p>")
     volume = number(q.get("vol"))
@@ -376,9 +388,9 @@ def company(dn, code, name, q, rate, index, ref, desk, mode):
         move = "올랐습니다." if price>prev else "내렸습니다." if price<prev else "변동이 없었습니다."
         main += f" 직전 기준가보다 {delta}{unit} {move}" if price != prev else " 직전 기준가와 같습니다."
     if rate > 0 and diff < 0:
-        main += " 가격은 올랐지만 같은 기간 지수를 보유한 경우보다 상승 폭은 작았습니다."
+        main += " 시장 상승을 따라갔는지 보려면 반등 국면에서 거래량이 실리는지 확인해야 합니다."
     if rate < 0 and diff > 0:
-        main += " 지수보다 하락 폭이 작았습니다. 매수세가 돌아섰는지는 반등 때 거래량으로 확인할 수 있습니다."
+        main += " 매수세가 돌아섰는지는 반등 때 거래량으로 확인할 수 있습니다."
     parts.append(para(main))
     line = f"거래량이 {volume:,.0f}주를 넘을 때" if volume else "거래량도 늘어날 때"
     parts.append(outlook(initial + f" · {index} 대비 {diff:+.2f}%포인트",
@@ -480,6 +492,8 @@ def compose(dn, mode, now, items, asof, vol, rank_up, rank_dn, movers, crypto, t
              "https://data.krx.co.kr/", "https://upbit.com/", "https://www.binance.com/"]
     body.append('<p class="small">시세 및 통계 확인  ' + " · ".join(source(s) for s in links) + "</p>")
     out = dn.inject_charts("".join(body), mode, items, crypto=crypto)
+    if len(stocks) < 5:
+        print("::warning::종목 시세 일부 누락. 검수 단계에서 확인하세요.")
     return {"title": title, "subtitle": f"{actual} 시장 브리핑 · {asof[11:16]} KST 시세",
             "summary": dn.complete_summary(lead + " " + view), "body_html": out}
 

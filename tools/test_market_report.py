@@ -15,6 +15,9 @@ import daily_news as dn
 import market_report as report
 
 
+real_volume_screen = report.volume_screen
+
+
 class Clock(datetime):
     moment = None
 
@@ -167,6 +170,39 @@ class Publication(unittest.TestCase):
         self.assertEqual(report.source("javascript:alert(1)"),"")
         self.assertEqual(report.text("<script>"),"")
         self.assertEqual(report.text("{{STOCK}}"),"")
+
+    def test_filtered_turnover(self):
+        def rows(url, **opt):
+            return json.dumps({"stocks":[{"itemCode":str(100000+k), "stockName":f"종목{k}", "closePrice":"8,500",
+                                          "accumulatedTradingVolume":str(k*50)} for k in range(1,10)]})
+        with patch.object(dn,"_http_text",side_effect=rows):
+            self.assertEqual(real_volume_screen(dn)[0], ("100009","종목9"))
+
+    def test_holiday_with_sources(self):
+        self.write("data/desk-open.json",{"date":"2026-12-30","mode":"open","ready":True,
+             "closed":True,"sources":["https://example.com/holiday","https://example.org/calendar"]})
+        self.assertEqual(self.run_mode("open"),0)
+        self.assertFalse((self.root/"index.html").exists())
+
+    def test_report_cannot_publish_unverified_numbers(self):
+        self.assertEqual(self.run_mode("open"),0)
+        result = self.read("newsletters/2026-12-30-open.html")
+        with self.assertRaises(ValueError):
+            report.verify(dn, "open", Clock.moment, dn.load_ticker()[0],"",result.replace("24,936.33","25,000.00"))
+        with self.assertRaises(ValueError):
+            report.verify(dn, "open", Clock.moment, dn.load_ticker()[0],"",result.replace("</main>",""))
+
+    def test_malformed_sources_and_wrong_slot(self):
+        self.note("open")
+        data = json.loads(self.read("data/desk-open.json"))
+        for row in data["stories"]:
+            row["sources"] = ["https://example.com/a","https://example.com/b"]
+        self.write("data/desk-open.json",data)
+        self.assertFalse(report.desk_note(self.root,Clock.moment,"open"))
+        self.note("close")
+        self.write("data/desk-open.json",json.loads(self.read("data/desk-close.json")))
+        self.assertFalse(report.desk_note(self.root,Clock.moment,"open"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,9 +33,30 @@ jobs:
           assert {"KOSPI", "KOSDAQ", "나스닥", "S&P 500"}.issubset(items)
           for k in desk.KR:
               print("KR daily bar", k, bool(desk.day_bars(dn, k, now)[0]))
-          print("Naver candidate count", len(desk.volume_screen(dn)))
+          candidates = desk.volume_screen(dn)
+          print("Naver candidate count", len(candidates))
           print("KR market", bool(desk.kr_daily(dn, "005930", now) or dn.yahoo_kr_stock_fallback("005930")))
           print("US market", bool(dn.yahoo_stock_fallback("AAPL")))
           print("Investor data", bool(dn.fetch_investor_history()[0]))
-          print("Crypto", bool(dn.fetch_crypto_movers(fx_fallback=items["USD/KRW"]["value"])))
+          crypto = dn.fetch_crypto_movers(fx_fallback=items["USD/KRW"]["value"])
+          print("Crypto", bool(crypto))
+          # In-memory build with public market inputs only, never a publish or a delivery.
+          from datetime import datetime
+          import tempfile
+          from unittest.mock import patch
+          moment = datetime.strptime(stamp[:16], "%Y-%m-%d %H:%M").replace(tzinfo=dn.KST)
+          with tempfile.TemporaryDirectory() as root, patch.object(dn, "ROOT", root):
+              dn.build_flow_facts(moment, "open")
+              dn.fetch_us_index_week()
+              items.update(dn.fetch_us_yields())
+              for mode in ("open", "close"):
+                  if mode == "close" and (moment.hour, moment.minute) < (15,30):
+                      continue
+                  picks = [dict(symbol=s, name=k) for s,k in dn.US_UNIVERSE[:5]]
+                  snapshot = dict(items)
+                  meta = desk.compose(dn, mode, moment, snapshot, stamp, None, None, None,
+                                      picks, crypto, None, "", "")
+                  page, title, summary = dn.render_ai(mode, moment, meta)
+                  desk.verify(dn, mode, moment, snapshot, stamp, page)
+                  print("Live-data render", mode, len(page.encode()), "bytes", page.count("<table"), "tables")
           PY
