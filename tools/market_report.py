@@ -3,8 +3,8 @@
 Input is a dated, reviewed desk note (optional) plus independent market data.
 All external prose is plain text. A missing note never promotes yesterday's news.
 """
-from datetime import datetime, timedelta
-from html import escape as esc
+from datetime import datetime
+from html import escape as esc, unescape
 from html.parser import HTMLParser
 from pathlib import Path
 import json
@@ -52,8 +52,9 @@ def desk_note(root, now, mode):
         if (note.get("date") != now.date().isoformat() or note.get("mode") != mode
                 or note.get("ready") is not True):
             return {}
-        if note.get("closed") is True and len({urlsplit(x).hostname for x in note.get("sources", []) if source(x)}) >= 2:
-            return {"closed": True}
+        if note.get("closed") is True:
+            hosts = {urlsplit(x).hostname.removeprefix("www.") for x in note.get("sources", []) if source(x)}
+            return {"closed": True} if len(hosts) >= 2 else {}
         topics = []
         for item in note.get("stories", [])[:5]:
             title = text(item.get("title"), 85)
@@ -119,7 +120,7 @@ def day_bars(dn, name, now):
             result = pair(number(rows[0]["closePrice"]), number(rows[1]["closePrice"]))
             if result:
                 return result, "네이버증권 일별 시세"
-    except (OSError, TypeError, KeyError, ValueError, IndexError):
+    except (OSError, TypeError, KeyError, ValueError, IndexError, AttributeError):
         pass
     try:
         url = f"https://finance.naver.com/sise/sise_index_day.naver?code={name}&page=1"
@@ -227,9 +228,11 @@ def stock_rows(dn, mode, now, desk, movers, vol, token, key, secret):
     else:
         names = [(x.get("code"), x["name"]) for x in (vol or []) if x.get("code")]
         fallback = WATCH
-    names += [(k, v[0]) for k, v in notes.items()]
-    if not is_us and len(names) < 5:
+    if not is_us and len(names) < 5 and len(notes) < 5:
         names += volume_screen(dn)
+    # Keep researched names even if the volume ranking changed after the desk deadline.
+    names = ([(k, n) for k, n in names if k in notes] +
+             [(k, v[0]) for k, v in notes.items()] + names)
     order = {}
     for code, name in names + list(fallback):
         order.setdefault(code, name)
@@ -404,8 +407,15 @@ def flows(dn, now, mode, desk):
     blocks, summary, rows = [], [], []
     history, src = getattr(dn, "_DESK_FLOW", ({}, None))
     for market in KR:
-        last = [r for r in history.get(market, []) if r.get("date","") <= now.date().isoformat() and
-                all(number(r.get(k)) is not None for k in ("indv", "orgn", "frgn"))]
+        last = []
+        for r in (history or {}).get(market) or []:
+            stamp = r.get("date", "")
+            if not stamp or stamp > now.date().isoformat() or (mode == "open" and stamp == now.date().isoformat()):
+                continue
+            values = {k: number(r.get(k)) for k in ("indv", "orgn", "frgn")}
+            if any(v is None for v in values.values()):
+                break
+            last.append(dict(date=stamp, **values))
         if not last:
             continue
         day = last[0]
@@ -413,7 +423,7 @@ def flows(dn, now, mode, desk):
         stamp = day["date"] + (" 잠정" if day["date"] == now.date().isoformat() else " 집계")
         vals = [dn._eok(day[k]) for k in ("frgn", "orgn", "indv")]
         rows.append(f"<tr><td>{label}<br>{esc(stamp)}</td>" + "".join("<td>"+esc(x)+"</td>" for x in vals)+"</tr>")
-        summary.append(f"{label} 외국인 {vals[0]}")
+        summary.append(f"{label} 외국인 {vals[0]} ({stamp})")
         for k, actor in (("frgn", "외국인"), ("orgn", "기관")):
             run = dn._streak(last, k)[0]
             if run["days"] >= 2:

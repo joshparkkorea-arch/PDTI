@@ -136,6 +136,36 @@ class Publication(unittest.TestCase):
             self.assertEqual(self.run_mode("close"),0)
         self.assertIn("잠정치", self.read("newsletters/2026-12-30-close.html"))
 
+    def test_alternate_close_page_after_json_outage(self):
+        page = ("<table><tr><td><span>2026.12.30</span></td><td>&nbsp;5,200.00</td></tr>"
+                "<tr><td>2026.12.29</td><td>5,000.00</td></tr></table>")
+        self.set_time(30,15,36)
+        with patch.object(dn, "_http_text", side_effect=[TimeoutError, page]):
+            row, label = report.day_bars(dn, "KOSPI", Clock.moment)
+        self.assertEqual(row["value"], "5,200.00")
+        self.assertEqual(row["change"], "+4.00%")
+        with patch.object(dn, "_http_text", side_effect=["[]", page.replace("12.30", "12.28")]):
+            self.assertEqual(report.day_bars(dn, "KOSPI", Clock.moment), (None, None))
+
+    def test_covered_stock_stays_in_report_after_rank_change(self):
+        self.note("open")
+        self.moves[:] = self.moves[1:]
+        self.assertEqual(self.run_mode("open"), 0)
+        article = self.read("newsletters/2026-12-30-open.html")
+        self.assertIn("실적과 거래량", article)
+        self.assertIn("미국 주목 5종목", article)
+
+    def test_investor_cutoff_and_missing_row(self):
+        rows = [dict(date=f"2026-12-{d}", frgn="1,000", orgn=-500, indv=-500) for d in (30,29,28,24)]
+        rows[2]["frgn"] = None
+        with patch.object(dn, "_DESK_FLOW", ({"KOSPI":rows}, "테스트"), create=True):
+            section = report.flows(dn, Clock.moment, "open", {})
+            self.assertNotIn("2026-12-30", section)
+            self.assertIn("2026-12-29", section)
+            self.assertNotIn("연속", section)
+        with patch.object(dn, "_DESK_FLOW", (None, None), create=True):
+            self.assertIn("집계가 확인되지 않아", report.flows(dn, Clock.moment, "open", {}))
+
     def test_holiday_and_early_close(self):
         self.assertEqual(self.run_mode("close"),0)
         self.set_time(31,8,51)
@@ -183,6 +213,11 @@ class Publication(unittest.TestCase):
              "closed":True,"sources":["https://example.com/holiday","https://example.org/calendar"]})
         self.assertEqual(self.run_mode("open"),0)
         self.assertFalse((self.root/"index.html").exists())
+
+    def test_holiday_requires_distinct_sources(self):
+        self.write("data/desk-open.json",{"date":"2026-12-30","mode":"open","ready":True,
+             "closed":True,"sources":["https://example.com/holiday","https://www.example.com/calendar"]})
+        self.assertEqual(report.desk_note(self.root,Clock.moment,"open"), {})
 
     def test_report_cannot_publish_unverified_numbers(self):
         self.assertEqual(self.run_mode("open"),0)
