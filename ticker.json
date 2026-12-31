@@ -1,5 +1,5 @@
 {
-  "asof": "2027-01-01 07:45 KST (자동·야후+Twelve Data+KRX금)",
+  "asof": "2027-01-01 08:00 KST (자동·야후+Twelve Data+KRX금)",
   "items": [
     {
       "name": "KOSPI",
@@ -16,7 +16,7 @@
     {
       "name": "USD/KRW",
       "value": "1,330.3",
-      "change": "-4.5",
+      "change": "-4.4",
       "dir": "down"
     },
     {
