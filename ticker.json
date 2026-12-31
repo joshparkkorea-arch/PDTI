@@ -1,5 +1,5 @@
 {
-  "asof": "2027-01-01 03:00 KST (자동·야후+Twelve Data+KRX금)",
+  "asof": "2027-01-01 03:15 KST (자동·야후+Twelve Data+KRX금)",
   "items": [
     {
       "name": "KOSPI",
@@ -16,7 +16,7 @@
     {
       "name": "USD/KRW",
       "value": "1,330.2",
-      "change": "-4.5",
+      "change": "-4.6",
       "dir": "down"
     },
     {
@@ -27,20 +27,20 @@
     },
     {
       "name": "S&P 500",
-      "value": "7,234.76",
-      "change": "-1.32%",
+      "value": "7,225.86",
+      "change": "-1.44%",
       "dir": "down"
     },
     {
       "name": "나스닥",
-      "value": "24,343.50",
-      "change": "-1.56%",
+      "value": "24,315.18",
+      "change": "-1.68%",
       "dir": "down"
     },
     {
       "name": "달러인덱스",
-      "value": "107.42",
-      "change": "+0.39%",
+      "value": "107.40",
+      "change": "+0.37%",
       "dir": "up"
     },
     {
@@ -51,8 +51,8 @@
     },
     {
       "name": "국제 금",
-      "value": "$3,574.77",
-      "change": "+1.52%",
+      "value": "$3,579.70",
+      "change": "+1.66%",
       "dir": "up"
     }
   ]
