@@ -1,5 +1,5 @@
 {
-  "asof": "2026-12-31 19:01 KST (자동·야후+Twelve Data+KRX금)",
+  "asof": "2026-12-31 19:15 KST (자동·야후+Twelve Data+KRX금)",
   "items": [
     {
       "name": "KOSPI",
@@ -15,8 +15,8 @@
     },
     {
       "name": "USD/KRW",
-      "value": "1,330.6",
-      "change": "-4.2",
+      "value": "1,331.0",
+      "change": "-3.8",
       "dir": "down"
     },
     {
@@ -51,8 +51,8 @@
     },
     {
       "name": "국제 금",
-      "value": "$3,565.36",
-      "change": "+1.26%",
+      "value": "$3,561.32",
+      "change": "+1.14%",
       "dir": "up"
     }
   ]
