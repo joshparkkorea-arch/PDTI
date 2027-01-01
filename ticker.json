@@ -1,5 +1,5 @@
 {
-  "asof": "2027-01-01 23:00 KST (자동·야후+Twelve Data+KRX금)",
+  "asof": "2027-01-01 23:15 KST (자동·야후+Twelve Data+KRX금)",
   "items": [
     {
       "name": "KOSPI",
@@ -51,9 +51,9 @@
     },
     {
       "name": "국제 금",
-      "value": "$3,577.81",
-      "change": "+0.03%",
-      "dir": "up"
+      "value": "$3,575.97",
+      "change": "-0.02%",
+      "dir": "down"
     }
   ]
 }
